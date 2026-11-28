@@ -82,6 +82,7 @@ final class PrisonWorkspaceController: NSObject, NSApplicationDelegate, NSWindow
     let displaysPage = DisplaysPage()
     // «Corregir monitor» (macOS 12.3 or later, also on Intel Macs such as the iMac).
     private var correctionPageStorage: AnyObject?
+    var statusItemStorage: NSStatusItem?
     private var brightnessNodes: [UUID: BrightnessNode] = [:]
     private var brightnessQueryTimer: Timer?
     private var correctionShareTimer: Timer?, correctionSharePending: Timer?
@@ -314,7 +315,7 @@ final class PrisonWorkspaceController: NSObject, NSApplicationDelegate, NSWindow
         }
         setExpertMode(expertMode)
         refreshRole(); window.center(); window.setFrameAutosaveName("PrisonDisplay.workspace"); keepWindowOnScreen()
-        if !CommandLine.arguments.contains("--layout-preview") { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); activate(); applyAutoStartPreference()
+        if !CommandLine.arguments.contains("--layout-preview") { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); activate(); applyAutoStartPreference(); installStatusItem()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in OldCopies.offerCleanup(window: self?.window) }
             summaryTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refreshSummary() } }
     }
@@ -627,5 +628,82 @@ final class PrisonWorkspaceController: NSObject, NSApplicationDelegate, NSWindow
         #endif
     }
     func windowWillClose(_ notification: Notification) { if (notification.object as? NSWindow) === window { NSApp.terminate(nil) } }
+}
+// The PRISON DISPLAY logo in the menu bar, next to the clock (on every Mac):
+// opens the window, also when it is minimized, and switches the corrected
+// monitor on or off without looking for the window.
+extension PrisonWorkspaceController: NSMenuDelegate {
+    func installStatusItem() {
+        guard statusItemStorage == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let icon = Self.menuBarIcon() { item.button?.image = icon } else { item.button?.title = "PD" }
+        item.button?.toolTip = "PRISON DISPLAY"
+        let menu = NSMenu(); menu.delegate = self; menu.autoenablesItems = false
+        item.menu = menu
+        statusItemStorage = item
+    }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        func add(_ title: String, _ action: Selector?, enabled: Bool = true) {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: ""); entry.target = self
+            entry.isEnabled = enabled && action != nil; menu.addItem(entry)
+        }
+        add("Abrir PRISON DISPLAY", #selector(showFromMenuBar))
+        if #available(macOS 12.3, *), let page = correctionPageStorage as? CorrectionPage {
+            menu.addItem(.separator())
+            if page.engine.active {
+                add("Corregir monitor: activo en \(CorrectionDisplays.name(page.engine.physical))", nil, enabled: false)
+                add("Detener la corrección", #selector(stopCorrectionFromMenuBar))
+            } else {
+                add("Corregir monitor: parado", nil, enabled: false)
+                add("Empezar la corrección", #selector(startCorrectionFromMenuBar), enabled: !CorrectionDisplays.candidates().isEmpty)
+            }
+            add("Ajustes de Corregir monitor…", #selector(openCorrectionFromMenuBar))
+        }
+        menu.addItem(.separator())
+        add("Salir de PRISON DISPLAY", #selector(quitFromMenuBar))
+    }
+    @objc func showFromMenuBar() {
+        guard let window = window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+    }
+    @objc func openCorrectionFromMenuBar() { showFromMenuBar(); chooseTool(correctionButton) }
+    @objc func startCorrectionFromMenuBar() {
+        guard #available(macOS 12.3, *), let page = correctionPageStorage as? CorrectionPage, let error = page.setActive(true) else { return }
+        openCorrectionFromMenuBar()
+        let alert = NSAlert(); alert.messageText = "No se pudo empezar la corrección"; alert.informativeText = error
+        alert.beginSheetModal(for: window) { _ in }
+    }
+    @objc func stopCorrectionFromMenuBar() {
+        guard #available(macOS 12.3, *), let page = correctionPageStorage as? CorrectionPage else { return }
+        _ = page.setActive(false)
+    }
+    @objc func quitFromMenuBar() { NSApp.terminate(nil) }
+    // A little screen with the white drawing of the logo inside, as a template:
+    // macOS paints it black or white to match the menu bar. (Prison Launchpad
+    // shows the logo alone: the screen tells the two apart.)
+    static func menuBarIcon() -> NSImage? {
+        guard let url = Bundle.main.url(forResource: "PrisonDisplay", withExtension: "icns"), let source = NSImage(contentsOf: url) else { return nil }
+        let w = 48, h = 36
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: w * 4, bitsPerPixel: 32), let data = rep.bitmapData else { return nil }
+        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSGraphicsContext.current?.imageInterpolation = .high
+        source.draw(in: NSRect(x: 12, y: 9, width: 24, height: 24)); NSGraphicsContext.restoreGraphicsState()
+        for i in 0..<(w * h) {
+            let light = (Int(data[i * 4]) + Int(data[i * 4 + 1]) + Int(data[i * 4 + 2])) / 3
+            let alpha = data[i * 4 + 3] == 0 ? 0 : min(255, max(0, (light - 60) * 255 / 160))
+            data[i * 4] = 0; data[i * 4 + 1] = 0; data[i * 4 + 2] = 0; data[i * 4 + 3] = UInt8(alpha)
+        }
+        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.black.setStroke()
+        let screen = NSBezierPath(roundedRect: NSRect(x: 2.5, y: 6.5, width: 43, height: 28), xRadius: 4, yRadius: 4); screen.lineWidth = 3; screen.stroke()
+        let stand = NSBezierPath(); stand.move(to: NSPoint(x: 17, y: 1.5)); stand.line(to: NSPoint(x: 31, y: 1.5))
+        stand.move(to: NSPoint(x: 24, y: 1.5)); stand.line(to: NSPoint(x: 24, y: 6)); stand.lineWidth = 3; stand.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: NSSize(width: 24, height: 18)); image.addRepresentation(rep); image.isTemplate = true
+        return image
+    }
 }
 #endif

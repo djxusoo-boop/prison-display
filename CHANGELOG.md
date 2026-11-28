@@ -1,3 +1,7 @@
+## 0.4.41 · Icono en la barra de arriba
+
+- PRISON DISPLAY pone su logo en la barra de arriba, junto al reloj, en todos los Mac (también en el iMac, donde macOS 12 no enseña nada mientras la app trabaja). Su menú abre la ventana aunque esté minimizada, muestra si Corregir monitor está activo y en qué monitor, lo empieza o lo detiene, lleva a sus ajustes y cierra la app. El icono es una pantallita con el logo dentro (Prison Launchpad pone el logo solo, así no se confunden), y macOS lo pinta en negro o en blanco según la barra.
+
 ## 0.4.40 · Menú de imagen para la TV y cambio de Escritorio en macOS 26
 
 - Nuevo apartado «4 · IMAGEN» en Corregir monitor, el menú de una TV que no tiene: Brillo, Contraste, Color, Nitidez (más suave o más marcada), Gamma (sombras) y Temperatura (cálida o fría), con los ajustes Normal, Vivo, Cine, Ordenador · texto nítido, Más luz y Noche · suave, y el botón «Imagen original». Se aplica solo a la imagen dibujada (los bordes negros siguen negros), lo hace la tarjeta gráfica y, con «Normal», no hay ningún filtro. Se guarda y se comparte con los otros Mac como el resto de ajustes del monitor.
