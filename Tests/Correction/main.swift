@@ -205,5 +205,57 @@ let fromPython = (try? Data(contentsOf: generated)).flatMap { try? PropertyListS
 check(fromPython?["IODisplayEDID"] as? Data == beo.edid && fromPython?["DisplayProductName"] as? String == beo.name, "el EDID de la app es el mismo que genera Tools/BeoVision/crear-archivo.py")
 try? FileManager.default.removeItem(at: generated)
 check(beo.native.first.map({ $0.width == 1366 && $0.height == 768 }) ?? false, "la resolución propia es 1366 × 768")
+// Mando en el iPhone: peticiones, red de casa, código y un servidor de verdad.
+func parsed(_ text: String) -> String { do { return try PhoneRemoteHTTP.parse(Data(text.utf8)) == nil ? "falta" : "completa" } catch { return "mala" } }
+check(parsed("GET / HTTP/1.1\r\nHost: x") == "falta" && parsed("GET / HTTP/1.1\r\nHost: x\r\n\r\n") == "completa", "espera a que llegue la petición entera")
+check(parsed("POST /entrar HTTP/1.1\r\nContent-Length: 10\r\n\r\n{\"a\"") == "falta" && parsed("POST /entrar HTTP/1.1\r\nContent-Length: 99999\r\n\r\n") == "mala", "espera el cuerpo y rechaza uno enorme")
+check(parsed("HOLA\r\n\r\n") == "mala" && parsed(String(repeating: "a", count: 9000)) == "mala" && parsed("GET / HTTP/1.1\r\nsin dos puntos\r\n\r\n") == "mala", "rechaza peticiones que no son de un navegador")
+let phoneRequest = try? PhoneRemoteHTTP.parse(Data("POST /orden HTTP/1.1\r\nHost: imac-de-xuso.local:8765\r\nCookie: a=1; prison=abc\r\nContent-Length: 4\r\n\r\nabcdSOBRA".utf8))
+check(phoneRequest?.method == "POST" && phoneRequest?.path == "/orden" && phoneRequest?.body == Data("abcd".utf8) && phoneRequest.map({ PhoneRemoteHTTP.cookie($0.headers, "prison") }) == "abc", "lee la orden, su cuerpo y la cookie")
+check(PhoneRemoteHTTP.validHost("imac-de-xuso.local:8765", localName: "iMac-de-xuso.local") && PhoneRemoteHTTP.validHost("192.168.1.83:8765", localName: nil) && PhoneRemoteHTTP.validHost("[fe80::1]:8765", localName: nil) && PhoneRemoteHTTP.validHost("localhost", localName: nil), "acepta el nombre del Mac y sus números")
+check(!PhoneRemoteHTTP.validHost("malo.example.com", localName: "imac-de-xuso.local") && !PhoneRemoteHTTP.validHost(nil, localName: nil) && !PhoneRemoteHTTP.validHost("1.2.3.4.5", localName: nil), "una página que se hace pasar por el Mac no entra")
+check(PhoneRemoteHTTP.isLocal([127, 0, 0, 1]) && PhoneRemoteHTTP.isLocal([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 0, 0, 1]) && !PhoneRemoteHTTP.isLocal([8, 8, 8, 8]) && !PhoneRemoteHTTP.isLocal([0x20, 0x01, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x88, 0x88]), "solo deja entrar a la red de casa")
+if let own = PhoneRemote.localAddresses().first { check(PhoneRemoteHTTP.isLocal(own.split(separator: ".").compactMap { UInt8($0) }), "un aparato de la misma wifi entra (\(own))") }
+check(PhoneRemoteHTTP.same("123456", "123456") && !PhoneRemoteHTTP.same("123456", "123457") && !PhoneRemoteHTTP.same("12345", "123456"), "compara el código")
+let remoteSuite = "PrisonDisplay.RemoteTest.\(UUID().uuidString)"
+let remotePort = UInt16.random(in: 20000...40000)
+let phone = PhoneRemote(port: remotePort); phone.defaults = UserDefaults(suiteName: remoteSuite)!
+var phoneOrders: [String] = []
+phone.status = { ["activa": true, "negro": phoneOrders.last == "negro"] }
+phone.perform = { order, _ in phoneOrders.append(order); return nil }
+check(phone.start() == nil && phone.running && phone.pin.count == 6, "el mando abre su puerto y tiene un código de 6 cifras")
+let sessionSetup = URLSessionConfiguration.ephemeral; sessionSetup.httpShouldSetCookies = false; sessionSetup.httpCookieAcceptPolicy = .never; sessionSetup.httpCookieStorage = nil
+let phoneSession = URLSession(configuration: sessionSetup)
+func http(_ method: String, _ path: String, _ body: String? = nil, cookie: String? = nil, own: Bool = true) -> (code: Int, headers: [AnyHashable: Any], body: Data) {
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:\(remotePort)\(path)")!); request.httpMethod = method; request.timeoutInterval = 5
+    if let body = body { request.httpBody = Data(body.utf8); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+    if own { request.setValue("1", forHTTPHeaderField: "X-Prison") }
+    if let cookie = cookie { request.setValue("prison=\(cookie)", forHTTPHeaderField: "Cookie") }
+    var result: (Int, [AnyHashable: Any], Data)?
+    phoneSession.dataTask(with: request) { data, response, _ in let r = response as? HTTPURLResponse; result = (r?.statusCode ?? 0, r?.allHeaderFields ?? [:], data ?? Data()) }.resume()
+    let deadline = Date().addingTimeInterval(6)
+    while result == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    return result ?? (0, [:], Data())
+}
+let home = http("GET", "/")
+check(home.code == 200 && String(decoding: home.body, as: UTF8.self).contains("Mando de la tele"), "el iPhone recibe la página del mando (\(home.code))")
+check(http("GET", "/estado").code == 401, "sin código no se ve nada")
+check(http("POST", "/entrar", #"{"codigo":"\#(phone.pin)"}"#, own: false).code == 403, "otra página no puede entrar (le falta la cabecera propia)")
+let wrongPin = phone.pin == "000000" ? "111111" : "000000"
+check(http("POST", "/entrar", #"{"codigo":"\#(wrongPin)"}"#).code == 401, "un código equivocado no entra")
+let login = http("POST", "/entrar", #"{"codigo":"\#(phone.pin)"}"#)
+let setCookie = login.headers["Set-Cookie"] as? String ?? ""
+let phoneToken = setCookie.components(separatedBy: ";").first?.components(separatedBy: "=").last ?? ""
+check(login.code == 200 && phoneToken.count == 64 && setCookie.contains("HttpOnly") && setCookie.contains("SameSite=Strict"), "con el código bueno entra y el iPhone lo recuerda")
+let phoneState = http("GET", "/estado", cookie: phoneToken)
+check(phoneState.code == 200 && ((try? JSONSerialization.jsonObject(with: phoneState.body)) as? [String: Any])?["activa"] as? Bool == true, "con el código puesto ve el estado de la tele")
+let blackOrder = http("POST", "/orden", #"{"orden":"negro"}"#, cookie: phoneToken)
+check(blackOrder.code == 200 && phoneOrders == ["negro"] && ((try? JSONSerialization.jsonObject(with: blackOrder.body)) as? [String: Any])?["negro"] as? Bool == true, "la orden «negro» llega al Mac y vuelve el estado nuevo")
+check(http("POST", "/orden", #"{"orden":"negro"}"#, cookie: phoneToken, own: false).code == 400 && phoneOrders.count == 1, "una orden sin la cabecera propia no se cumple")
+for _ in 0..<5 { _ = http("POST", "/entrar", #"{"codigo":"\#(wrongPin)"}"#) }
+check(http("POST", "/entrar", #"{"codigo":"\#(phone.pin)"}"#).code == 429, "tras 5 códigos equivocados hay que esperar un minuto")
+phone.newPin()
+check(http("GET", "/estado", cookie: phoneToken).code == 401, "un código nuevo echa a los iPhone que ya entraban")
+phone.stop(); UserDefaults().removePersistentDomain(forName: remoteSuite)
 UserDefaults().removePersistentDomain(forName: suite)
 print("RESULT \(checks) checks \(failures) failures"); exit(failures == 0 ? 0 : 1)

@@ -680,6 +680,7 @@ extension PrisonWorkspaceController: NSMenuDelegate {
                 signal.submenu = signalMenu; signal.isEnabled = signalMenu.numberOfItems > 0; menu.addItem(signal)
             }
             add("Ajustes de Corregir monitor…", #selector(openCorrectionFromMenuBar))
+            if page.remote.running { add("Mando del iPhone · código \(page.remote.pin.prefix(3)) \(page.remote.pin.suffix(3))", nil, enabled: false) }
         }
         menu.addItem(.separator())
         add("Salir de PRISON DISPLAY", #selector(quitFromMenuBar))

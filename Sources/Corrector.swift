@@ -1212,6 +1212,11 @@ final class CorrectionPage: NSObject {
     private let idlePopup = NSPopUpButton(), bandsPopup = NSPopUpButton(), cleanPopup = NSPopUpButton()
     private let cleanButton = NSButton(title: "Limpiar marcas", target: nil, action: nil)
     private let blackButton = NSButton(title: "Poner la tele en negro", target: nil, action: nil)
+    let remote = PhoneRemote()
+    private let remoteCheck = NSButton(checkboxWithTitle: "Activar el mando en el iPhone", target: nil, action: nil)
+    private let remoteInfo = NSTextField(wrappingLabelWithString: "")
+    private let remoteQR = NSImageView()
+    private let remotePinButton = NSButton(title: "Código nuevo", target: nil, action: nil)
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private var sliders: [String: (NSSlider, NSTextField)] = [:]
     private var monitors: [CGDirectDisplayID] = []
@@ -1311,6 +1316,25 @@ final class CorrectionPage: NSObject {
         care.addArrangedSubview(careButtons)
         text("Limpiar marcas: una barra blanca recorre toda la tele durante el tiempo elegido, como hacía su menú, para borrar una marca que se ha quedado. Poner la tele en negro es lo más parecido a apagarla, ya que no tiene botón: vuelve con el mismo botón o desde el icono de arriba.", in: care)
         engine.onCareChanged = { [weak self] in self?.refresh(nil) }
+        let phone = card("6 · MANDO EN EL IPHONE")
+        text("La tele no tiene mando: el iPhone hace de mando. Actívalo aquí y, en el iPhone, apunta la cámara al código QR o abre la dirección en Safari. La primera vez pide el código de 6 cifras. Solo funciona con el iPhone en la misma wifi que este Mac.", in: phone)
+        remoteCheck.target = self; remoteCheck.action = #selector(toggleRemote)
+        remoteCheck.attributedTitle = NSAttributedString(string: remoteCheck.title, attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 13)])
+        phone.addArrangedSubview(remoteCheck)
+        let remoteRow = NSStackView(); remoteRow.orientation = .horizontal; remoteRow.alignment = .top; remoteRow.spacing = 16
+        remoteQR.imageScaling = .scaleNone; remoteQR.wantsLayer = true; remoteQR.layer?.backgroundColor = NSColor.white.cgColor; remoteQR.layer?.cornerRadius = 8
+        remoteQR.widthAnchor.constraint(equalToConstant: 168).isActive = true; remoteQR.heightAnchor.constraint(equalToConstant: 168).isActive = true
+        let remoteSide = NSStackView(); remoteSide.orientation = .vertical; remoteSide.alignment = .leading; remoteSide.spacing = 10
+        remoteInfo.font = .systemFont(ofSize: 13); remoteInfo.textColor = NSColor(calibratedWhite: 0.85, alpha: 1); remoteInfo.isSelectable = true
+        remotePinButton.bezelStyle = .rounded; remotePinButton.target = self; remotePinButton.action = #selector(newRemotePin)
+        remoteSide.addArrangedSubview(remoteInfo); remoteSide.addArrangedSubview(remotePinButton)
+        remoteRow.addArrangedSubview(remoteQR); remoteRow.addArrangedSubview(remoteSide)
+        phone.addArrangedSubview(remoteRow)
+        remoteInfo.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
+        remote.status = { [weak self] in self?.remoteStatus() ?? [:] }
+        remote.perform = { [weak self] order, value in self?.remotePerform(order, value) }
+        if remote.enabled, !CommandLine.arguments.contains("--layout-preview") { remote.start() }
+        showRemote()
         engine.onStopped = { [weak self] reason in self?.refresh(reason) }
         engine.onUserStopped = { display in CorrectionStore.setAutoStart(false, for: display) }
         // The size of a corrected monitor is kept like the Mac's own screen.
@@ -1636,6 +1660,59 @@ final class CorrectionPage: NSObject {
         blackButton.title = engine.black == nil ? "Poner la tele en negro" : "Encender la imagen"
         cleanButton.isEnabled = engine.active; blackButton.isEnabled = engine.active; cleanPopup.isEnabled = engine.active && engine.cleaningUntil == nil
     }
+    // «Mando en el iPhone»: what the phone shows and what it can do.
+    private func remoteStatus() -> [String: Any] {
+        let monitor = menuMonitor, current = monitor.flatMap { CGDisplayCopyDisplayMode($0) }
+        return ["activa": engine.active, "monitor": monitor.map { CorrectionDisplays.name($0) } ?? "",
+                "negro": engine.black != nil, "limpiando": engine.cleaningUntil.map { max(1, Int(($0.timeIntervalSinceNow / 60).rounded(.up))) } ?? 0,
+                "ajustes": CorrectionSettings.picturePresets.map { $0.0 }, "ajuste": menuPreset ?? -1,
+                "brillo": Int((settings.picture.brightness * 100).rounded()),
+                "senales": monitor.map { CorrectionDisplays.signals($0).map { "\($0.width) × \($0.height)" } } ?? [],
+                "senal": current.map { "\($0.width) × \($0.height)" } ?? ""]
+    }
+    private func remotePerform(_ order: String, _ value: String?) -> String? {
+        switch order {
+        case "negro", "encender", "limpiar", "parar":
+            guard engine.active else { return "Primero empieza la corrección." }
+            if order == "negro" || order == "encender" { engine.setBlack(order == "negro") }
+            else if order == "parar" { engine.stopCleaning() } else if engine.cleaningUntil == nil { engine.startCleaning(minutes: 15) }
+            refresh(nil)
+        case "ajuste":
+            guard let index = value.flatMap({ Int($0) }), CorrectionSettings.picturePresets.indices.contains(index) else { return "Ajuste desconocido." }
+            menuApplyPreset(index)
+        case "brillo":
+            let next = settings.picture.brightness + (value == "-1" ? -0.05 : 0.05)
+            settings.picture.brightness = (min(max(next, CorrectionSettings.brightnessRange.lowerBound), CorrectionSettings.brightnessRange.upperBound) * 100).rounded() / 100
+            showSettings(); changed(guide: false)
+        case "senal":
+            let size = (value ?? "").components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap { Int($0) }
+            guard size.count == 2, let monitor = menuMonitor, CorrectionDisplays.signals(monitor).contains(where: { $0.width == size[0] && $0.height == size[1] }) else { return "Esa señal no existe." }
+            menuApplySignal(width: size[0], height: size[1])
+        case "empezar": return setActive(true)
+        case "detener": _ = setActive(false)
+        default: return "Orden desconocida."
+        }
+        return nil
+    }
+    private func showRemote() {
+        remoteCheck.state = remote.enabled ? .on : .off
+        let numbers = PhoneRemote.localAddresses()
+        let url = "http://\(PhoneRemote.localName ?? numbers.first ?? "este-mac.local"):\(remote.port)"
+        guard remote.enabled else { remoteInfo.stringValue = "Apagado."; remoteQR.isHidden = true; remotePinButton.isHidden = true; return }
+        let pin = remote.pin
+        var lines = ["En el iPhone: \(url)"]
+        if let number = numbers.first { lines.append("Si no abre: http://\(number):\(remote.port)") }
+        lines.append("Código: \(pin.prefix(3)) \(pin.suffix(3))")
+        if let problem = remote.problem { lines.append(problem) }
+        remoteInfo.stringValue = lines.joined(separator: "\n")
+        remoteQR.image = PhoneRemote.qr(url, size: 160); remoteQR.isHidden = false; remotePinButton.isHidden = false
+    }
+    @objc private func toggleRemote() {
+        remote.enabled = remoteCheck.state == .on
+        if remote.enabled { if let error = remote.start() { refresh(error) } } else { remote.stop() }
+        showRemote()
+    }
+    @objc private func newRemotePin() { remote.newPin(); showRemote(); refresh("Código nuevo: los iPhone que ya entraban tendrán que escribirlo otra vez.") }
     @objc private func choosePreset() {
         let index = presetPopup.indexOfSelectedItem
         guard CorrectionSettings.picturePresets.indices.contains(index) else { showSettings(); return }
