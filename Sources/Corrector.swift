@@ -1,6 +1,7 @@
 #if UNIFIED
 import AppKit
 import Carbon.HIToolbox
+import CoreImage
 import CoreMedia
 import IOKit
 import QuartzCore
@@ -26,6 +27,35 @@ struct CorrectionSettings: Codable, Equatable {
     // without changing its height, to match the TV by eye.
     var width: Double?
     static let widthRange = 40.0...160.0
+    // The picture itself, for a TV with no controls of its own (nil = unchanged).
+    var brightness: Double?     // added light: -0.5…0.5
+    var contrast: Double?       // factor: 0.5…1.5
+    var saturation: Double?     // colour factor: 0…2
+    var sharpness: Double?      // -1 softer … 1 sharper
+    var gamma: Double?          // power: 0.6 lighter shadows … 1.6 darker
+    var temperature: Double?    // -1 warm … 1 cool
+    static let brightnessRange = -0.5...0.5, contrastRange = 0.5...1.5, saturationRange = 0.0...2.0
+    static let sharpnessRange = -1.0...1.0, gammaRange = 0.6...1.6, temperatureRange = -1.0...1.0
+    struct Picture: Equatable {
+        var brightness = 0.0, contrast = 1.0, saturation = 1.0, sharpness = 0.0, gamma = 1.0, temperature = 0.0
+    }
+    var picture: Picture {
+        get { Picture(brightness: brightness ?? 0, contrast: contrast ?? 1, saturation: saturation ?? 1, sharpness: sharpness ?? 0, gamma: gamma ?? 1, temperature: temperature ?? 0) }
+        set {
+            brightness = newValue.brightness == 0 ? nil : newValue.brightness; contrast = newValue.contrast == 1 ? nil : newValue.contrast
+            saturation = newValue.saturation == 1 ? nil : newValue.saturation; sharpness = newValue.sharpness == 0 ? nil : newValue.sharpness
+            gamma = newValue.gamma == 1 ? nil : newValue.gamma; temperature = newValue.temperature == 0 ? nil : newValue.temperature
+        }
+    }
+    var pictureChanged: Bool { picture != Picture() }
+    // Ready-made pictures; the sliders start from them and can be changed.
+    static let picturePresets: [(String, Picture)] = [
+        ("Normal (sin cambios)", Picture()),
+        ("Vivo", Picture(brightness: 0, contrast: 1.15, saturation: 1.3, sharpness: 0.3, gamma: 1, temperature: 0.1)),
+        ("Cine", Picture(brightness: -0.03, contrast: 1.05, saturation: 0.95, sharpness: 0, gamma: 1.1, temperature: -0.25)),
+        ("Ordenador · texto nítido", Picture(brightness: 0, contrast: 1.05, saturation: 0.9, sharpness: 0.5, gamma: 1, temperature: 0)),
+        ("Más luz", Picture(brightness: 0.06, contrast: 1.05, saturation: 1.05, sharpness: 0, gamma: 0.85, temperature: 0)),
+        ("Noche · suave", Picture(brightness: -0.1, contrast: 0.9, saturation: 0.9, sharpness: -0.2, gamma: 1, temperature: -0.4))]
     static let screenAspects: [(String, Double?)] = [("Automática", nil), ("16:9 · TV panorámica", 16.0 / 9), ("16:10", 16.0 / 10), ("4:3", 4.0 / 3), ("5:4 · sin estirar", 5.0 / 4)]
     // The desktop drawn on the monitor: 16:9 sizes, then 16:10, each from small to large.
     static let desktopSizes: [(Int, Int)] = [(1280, 720), (1600, 900), (1920, 1080), (2048, 1152), (2560, 1440), (3200, 1800), (3840, 2160),
@@ -191,7 +221,13 @@ struct CorrectionShare: Codable {
         guard (0.2...3).contains(s.scale), abs(s.offsetX) <= 4096, abs(s.offsetY) <= 4096,
               [s.left, s.right, s.top, s.bottom].allSatisfy({ (0...4096).contains($0) }),
               s.width.map({ CorrectionSettings.widthRange.contains($0) }) ?? true,
-              s.screenAspect.map({ (1...2.5).contains($0) }) ?? true else { throw AireError("Ajustes de monitor inválidos.") }
+              s.screenAspect.map({ (1...2.5).contains($0) }) ?? true,
+              s.brightness.map({ CorrectionSettings.brightnessRange.contains($0) }) ?? true,
+              s.contrast.map({ CorrectionSettings.contrastRange.contains($0) }) ?? true,
+              s.saturation.map({ CorrectionSettings.saturationRange.contains($0) }) ?? true,
+              s.sharpness.map({ CorrectionSettings.sharpnessRange.contains($0) }) ?? true,
+              s.gamma.map({ CorrectionSettings.gammaRange.contains($0) }) ?? true,
+              s.temperature.map({ CorrectionSettings.temperatureRange.contains($0) }) ?? true else { throw AireError("Ajustes de monitor inválidos.") }
         self = share
     }
     var data: Data { (try? JSONEncoder().encode(self)) ?? Data() }
@@ -407,22 +443,22 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         let sizeChanged = next.desktopWidth != settings.desktopWidth || next.desktopHeight != settings.desktopHeight
         if sizeChanged, active, switchDesktop(to: next) { return }
         settings = next
-        if sizeChanged, active {
-            // A new desktop size needs a new virtual display: remove the old one
-            // first (the Mac allows two external displays), keep the monitor's
-            // original place, then create the new one.
-            let display = physical, origin = physicalOrigin, old = virtualID
-            restarting = true
-            stop(reason: nil, restoreOrigin: false)
-            Self.waitAsync(seconds: 15, until: { !CorrectionDisplays.isOnline(old) }) { _ in Self.onRunLoop { [weak self] in
-                guard let self = self else { return }
-                self.restarting = false
-                if let error = self.start(display: display, settings: next, origin: origin) { self.onStopped?(error) }
-                else { self.onRestarted?() }
-            } }
-            return
-        }
+        if sizeChanged, active { recreateDesktop(next); return }
         applyLayout()
+    }
+    // The old way, when the display cannot change size: remove the virtual
+    // display first (the Mac allows two external displays), keep the monitor's
+    // original place, then create a new one of the new size.
+    private func recreateDesktop(_ next: CorrectionSettings) {
+        let display = physical, origin = physicalOrigin, old = virtualID
+        restarting = true
+        stop(reason: nil, restoreOrigin: false)
+        Self.waitAsync(seconds: 15, until: { !CorrectionDisplays.isOnline(old) }) { _ in Self.onRunLoop { [weak self] in
+            guard let self = self else { return }
+            self.restarting = false
+            if let error = self.start(display: display, settings: next, origin: origin) { self.onStopped?(error) }
+            else { self.onRestarted?() }
+        } }
     }
     // The corrected desktop offers every size as a mode of the same display:
     // change its mode, and move the monitor to its new edge, in one step. No
@@ -433,28 +469,73 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     private var queued: CorrectionSettings?
     private(set) var desktopSwitches = 0
     private func switchDesktop(to next: CorrectionSettings) -> Bool {
-        guard let origin = physicalOrigin else { return false }
+        guard let origin = physicalOrigin, let screen = virtual else { return false }
         let id = virtualID, w = next.desktopWidth, h = next.desktopHeight
         let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
         let modes = (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode]) ?? []
-        guard let mode = modes.first(where: { $0.width == w && $0.height == h && $0.pixelWidth == w && $0.pixelHeight == h }) else { return false }
-        var config: CGDisplayConfigRef?
-        guard CGBeginDisplayConfiguration(&config) == .success else { return false }
-        guard CGConfigureDisplayWithDisplayMode(config, id, mode, nil) == .success else { CGCancelDisplayConfiguration(config); return false }
-        CGConfigureDisplayOrigin(config, id, Int32(origin.x), Int32(origin.y))
-        CGConfigureDisplayOrigin(config, physical, Int32(origin.x) + Int32(w), Int32(origin.y))
-        guard CGCompleteDisplayConfiguration(config, .forSession) == .success else { return false }
+        if let mode = modes.first(where: { $0.width == w && $0.height == h && $0.pixelWidth == w && $0.pixelHeight == h }) {
+            // macOS 12: the display lists its sizes. Change it and move the monitor in one step.
+            var config: CGDisplayConfigRef?
+            guard CGBeginDisplayConfiguration(&config) == .success else { return false }
+            guard CGConfigureDisplayWithDisplayMode(config, id, mode, nil) == .success else { CGCancelDisplayConfiguration(config); return false }
+            CGConfigureDisplayOrigin(config, id, Int32(origin.x), Int32(origin.y))
+            CGConfigureDisplayOrigin(config, physical, Int32(origin.x) + Int32(w), Int32(origin.y))
+            guard CGCompleteDisplayConfiguration(config, .forSession) == .success else { return false }
+        } else {
+            // macOS 26 lists no sizes of a virtual display: the helper that owns
+            // it gives it the new one (same display, nothing removed).
+            guard screen.selectWidth(UInt(w), height: UInt(h)) else { return false }
+        }
         settings = next; switching = true; desktopSwitches += 1
         // Without blocking: macOS reports the new size through this same thread.
         Self.waitAsync(seconds: 5, until: { Int(CGDisplayPixelsWide(id)) == w && Int(CGDisplayPixelsHigh(id)) == h }) { [weak self] done in Self.onRunLoop {
             guard let self = self, self.active, self.virtualID == id else { return }
             self.switching = false
-            if !done { NSLog("PRISON corrección: el escritorio no cambió a %d × %d (está en %d × %d)", w, h, Int(CGDisplayPixelsWide(id)), Int(CGDisplayPixelsHigh(id))) }
-            self.keepArrangement(); self.reassertWindow(); self.restartCapture(); self.checkArrangementSoon()
+            let target = self.queued ?? self.settings; self.queued = nil
+            if !done {
+                NSLog("PRISON corrección: el escritorio no cambió a %d × %d (está en %d × %d); se crea de nuevo", w, h, Int(CGDisplayPixelsWide(id)), Int(CGDisplayPixelsHigh(id)))
+                self.recreateDesktop(target); return
+            }
+            self.arrange(); self.reassertWindow(); self.restartCapture(); self.checkArrangementSoon()
             self.onRestarted?()
-            if let queued = self.queued { self.queued = nil; self.update(queued) }
+            if target != self.settings { self.update(target) }
         } }
         return true
+    }
+    // The picture menu of a TV that has none: Core Image filters on the picture
+    // layer only (the black borders stay black), drawn by the graphics card.
+    // Only the ones that change something; none at all for «Normal».
+    private var pictureApplied: CorrectionSettings.Picture?
+    var pictureFilters: Int { imageLayer.filters?.count ?? 0 }
+    private func applyPicture() {
+        let p = settings.picture
+        if pictureApplied == p { return }
+        pictureApplied = p
+        var filters: [CIFilter] = []
+        if p.brightness != 0 || p.contrast != 1 || p.saturation != 1, let f = CIFilter(name: "CIColorControls") {
+            f.setDefaults()
+            f.setValue(p.brightness, forKey: kCIInputBrightnessKey); f.setValue(p.contrast, forKey: kCIInputContrastKey); f.setValue(p.saturation, forKey: kCIInputSaturationKey)
+            filters.append(f)
+        }
+        if p.gamma != 1, let f = CIFilter(name: "CIGammaAdjust") { f.setDefaults(); f.setValue(p.gamma, forKey: "inputPower"); filters.append(f) }
+        if p.temperature != 0, let f = CIFilter(name: "CIColorMatrix") {
+            // Warm lowers blue (and a little green), cool lowers red: whites never burn.
+            let t = CGFloat(abs(p.temperature))
+            f.setDefaults()
+            if p.temperature < 0 {
+                f.setValue(CIVector(x: 0, y: 1 - 0.04 * t, z: 0, w: 0), forKey: "inputGVector"); f.setValue(CIVector(x: 0, y: 0, z: 1 - 0.2 * t, w: 0), forKey: "inputBVector")
+            } else {
+                f.setValue(CIVector(x: 1 - 0.2 * t, y: 0, z: 0, w: 0), forKey: "inputRVector"); f.setValue(CIVector(x: 0, y: 1 - 0.04 * t, z: 0, w: 0), forKey: "inputGVector")
+            }
+            filters.append(f)
+        }
+        if p.sharpness > 0, let f = CIFilter(name: "CISharpenLuminance") {
+            f.setDefaults(); f.setValue(p.sharpness * 1.2, forKey: kCIInputSharpnessKey); filters.append(f)
+        } else if p.sharpness < 0, let f = CIFilter(name: "CIGaussianBlur") {
+            f.setDefaults(); f.setValue(-p.sharpness * 1.2, forKey: kCIInputRadiusKey); filters.append(f)
+        }
+        imageLayer.masksToBounds = true
+        imageLayer.filters = filters.isEmpty ? nil : filters
     }
     // A new size of the captured desktop: capture it again from the start.
     private func restartCapture() {
@@ -573,6 +654,8 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         window.ignoresMouseEvents = true; window.isOpaque = true; window.hasShadow = false
         window.backgroundColor = .black; window.isReleasedWhenClosed = false; window.animationBehavior = .none
         let view = NSView(frame: NSRect(origin: .zero, size: window.frame.size)); view.wantsLayer = true
+        view.layerUsesCoreImageFilters = true
+        pictureApplied = nil
         view.layer?.backgroundColor = NSColor.black.cgColor
         imageLayer.backgroundColor = NSColor.black.cgColor
         imageLayer.contentsGravity = .resize; imageLayer.magnificationFilter = .linear; imageLayer.minificationFilter = .linear
@@ -658,6 +741,7 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         // Layer coordinates have their origin at the bottom; the rectangle at the top.
         imageLayer.frame = CGRect(x: rect.minX / scale, y: (frame.height * scale - rect.maxY) / scale, width: rect.width / scale, height: rect.height / scale)
         imageLayer.contentsScale = scale
+        applyPicture()
         CATransaction.commit()
         if guideVisible { drawGuide() }
         // Capture at the drawn size: one GPU scale, sharp text. Collapse slider movement.
@@ -873,6 +957,8 @@ final class CorrectionPage: NSObject {
     private let startButton = NSButton(title: "Empezar corrección", target: nil, action: nil)
     private let fitButton = NSButton(title: "Centrar y ajustar", target: nil, action: nil)
     private let resetMarginsButton = NSButton(title: "Quitar márgenes", target: nil, action: nil)
+    private let pictureButton = NSButton(title: "Imagen original", target: nil, action: nil)
+    private let presetPopup = NSPopUpButton()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private var sliders: [String: (NSSlider, NSTextField)] = [:]
     private var monitors: [CGDirectDisplayID] = []
@@ -927,6 +1013,21 @@ final class CorrectionPage: NSObject {
         slider("right", "Derecho", 0, 600, unit: " px", in: margins)
         slider("top", "Superior", 0, 400, unit: " px", in: margins)
         slider("bottom", "Inferior", 0, 400, unit: " px", in: margins)
+        let picture = card("4 · IMAGEN (el menú de una TV que no tiene)")
+        text("Ajustes de la imagen que se dibuja en el monitor, como los de una TV. Los bordes negros siguen negros. Elige un ajuste y retócalo si quieres; se guarda solo.", in: picture)
+        for (name, _) in CorrectionSettings.picturePresets { presetPopup.addItem(withTitle: name) }
+        presetPopup.addItem(withTitle: "Personalizado")
+        presetPopup.target = self; presetPopup.action = #selector(choosePreset)
+        row("Ajuste", presetPopup, in: picture)
+        slider("brightness", "Brillo", -50, 50, unit: "", in: picture)
+        slider("contrast", "Contraste", 50, 150, unit: " %", in: picture)
+        slider("saturation", "Color", 0, 200, unit: " %", in: picture)
+        slider("sharpness", "Nitidez", -100, 100, unit: "", in: picture)
+        slider("gamma", "Gamma (sombras)", 60, 160, unit: "", in: picture)
+        slider("temperature", "Temperatura", -100, 100, unit: "", in: picture)
+        text("Nitidez: hacia la izquierda, más suave; hacia la derecha, bordes más marcados (útil para leer texto). Gamma: por debajo de 1 aclara las sombras; por encima las oscurece. Temperatura: a la izquierda más cálida (amarillenta), a la derecha más fría (azulada).", in: picture)
+        pictureButton.bezelStyle = .rounded; pictureButton.target = self; pictureButton.action = #selector(resetPicture)
+        picture.addArrangedSubview(pictureButton)
         engine.onStopped = { [weak self] reason in self?.refresh(reason) }
         engine.onUserStopped = { display in CorrectionStore.setAutoStart(false, for: display) }
         // The size of a corrected monitor is kept like the Mac's own screen.
@@ -1112,12 +1213,20 @@ final class CorrectionPage: NSObject {
     }
     @objc private func centerAndFit() { settings.centerAndFit(); showSettings(); changed() }
     @objc private func resetMargins() { settings.left = 0; settings.right = 0; settings.top = 0; settings.bottom = 0; showSettings(); changed() }
+    @objc private func resetPicture() { settings.picture = .init(); showSettings(); changed(guide: false) }
+    @objc private func choosePreset() {
+        let index = presetPopup.indexOfSelectedItem
+        guard CorrectionSettings.picturePresets.indices.contains(index) else { showSettings(); return }
+        settings.picture = CorrectionSettings.picturePresets[index].1; showSettings(); changed(guide: false)
+    }
     @objc private func sliderMoved(_ slider: NSSlider) {
         guard let key = sliders.first(where: { $0.value.0 === slider })?.key else { return }
         var value = slider.doubleValue.rounded()
         // Easy to leave exactly at the neutral value: 100 % wide, not moved.
         if key == "width", abs(value - 100) <= 3 { value = 100; slider.doubleValue = 100 }
         if key == "offsetX" || key == "offsetY", abs(value) <= 4 { value = 0; slider.doubleValue = 0 }
+        if key == "brightness" || key == "sharpness" || key == "temperature", abs(value) <= 2 { value = 0; slider.doubleValue = 0 }
+        if key == "contrast" || key == "saturation" || key == "gamma", abs(value - 100) <= 2 { value = 100; slider.doubleValue = 100 }
         switch key {
         case "scale": settings.scale = value / 100
         case "width": settings.width = value == 100 ? nil : value
@@ -1126,16 +1235,24 @@ final class CorrectionPage: NSObject {
         case "left": settings.left = value
         case "right": settings.right = value
         case "top": settings.top = value
+        case "brightness": settings.picture.brightness = value / 100
+        case "contrast": settings.picture.contrast = value / 100
+        case "saturation": settings.picture.saturation = value / 100
+        case "sharpness": settings.picture.sharpness = value / 100
+        case "gamma": settings.picture.gamma = value / 100
+        case "temperature": settings.picture.temperature = value / 100
         default: settings.bottom = value
         }
         sliders[key]?.1.stringValue = label(key, value)
-        changed()
+        let pictureKey = ["brightness", "contrast", "saturation", "sharpness", "gamma", "temperature"].contains(key)
+        if pictureKey { showPreset() }
+        changed(guide: !pictureKey)
     }
     // (The monitor's own size is kept by ModeKeeper when the user changes it in macOS.)
-    private func changed() {
+    private func changed(guide: Bool = true) {
         applyLimits()
         if let id = selected { CorrectionStore.save(settings, for: id) }
-        if engine.active, !engine.restarting { engine.update(settings); engine.showGuide() }
+        if engine.active, !engine.restarting { engine.update(settings); if guide { engine.showGuide() } }
         refresh(nil)
     }
     // The monitor in signal pixels, as the compositor sees it.
@@ -1170,14 +1287,30 @@ final class CorrectionPage: NSObject {
     }
     private func showSettings() {
         applyLimits()
-        let values: [String: Double] = ["scale": settings.scale * 100, "width": settings.width ?? 100, "offsetX": settings.offsetX, "offsetY": settings.offsetY, "left": settings.left, "right": settings.right, "top": settings.top, "bottom": settings.bottom]
+        let values: [String: Double] = ["scale": settings.scale * 100, "width": settings.width ?? 100, "offsetX": settings.offsetX, "offsetY": settings.offsetY, "left": settings.left, "right": settings.right, "top": settings.top, "bottom": settings.bottom,
+                                        "brightness": (settings.picture.brightness * 100).rounded(), "contrast": (settings.picture.contrast * 100).rounded(), "saturation": (settings.picture.saturation * 100).rounded(),
+                                        "sharpness": (settings.picture.sharpness * 100).rounded(), "gamma": (settings.picture.gamma * 100).rounded(), "temperature": (settings.picture.temperature * 100).rounded()]
         for (key, value) in values { sliders[key]?.0.doubleValue = value; sliders[key]?.1.stringValue = sliders[key]?.0.isEnabled == false ? "sin hueco" : label(key, value) }
         if let index = CorrectionSettings.desktopSizes.firstIndex(where: { $0.0 == settings.desktopWidth && $0.1 == settings.desktopHeight }) { desktopPopup.selectItem(at: index) }
         let automatic = selected.flatMap { CorrectionDisplays.physicalAspect($0) }
         aspectPopup.item(at: 0)?.title = "Automática · " + CorrectionDisplays.aspectName(automatic)
         aspectPopup.selectItem(at: CorrectionSettings.screenAspects.firstIndex(where: { $0.1 == settings.screenAspect }) ?? 0)
+        showPreset()
     }
-    private func label(_ key: String, _ value: Double) -> String { key == "scale" || key == "width" ? "\(Int(value)) %" : "\(Int(value)) px" }
+    // The preset the sliders match, or «Personalizado».
+    private func showPreset() {
+        let index = CorrectionSettings.picturePresets.firstIndex(where: { $0.1 == settings.picture }) ?? CorrectionSettings.picturePresets.count
+        presetPopup.selectItem(at: index)
+    }
+    private func label(_ key: String, _ value: Double) -> String {
+        switch key {
+        case "scale", "width", "contrast", "saturation": return "\(Int(value)) %"
+        case "brightness", "sharpness": return value > 0 ? "+\(Int(value))" : "\(Int(value))"
+        case "gamma": return String(format: "%.2f", value / 100).replacingOccurrences(of: ".", with: ",")
+        case "temperature": return value == 0 ? "Neutra" : (value < 0 ? "Cálida \(Int(-value))" : "Fría \(Int(value))")
+        default: return "\(Int(value)) px"
+        }
+    }
     private func refresh(_ message: String?) {
         if let message = message { NSLog("PRISON corrección: %@", message) }
         startButton.title = engine.active ? "Detener corrección" : "Empezar corrección"

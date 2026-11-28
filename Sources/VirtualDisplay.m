@@ -52,6 +52,21 @@ static void ADRetireHelper(NSTask *task, NSPipe *input) {
 static const NSUInteger ADCorrectionSizes[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2048, 1152}, {2560, 1440}, {3200, 1800}, {3840, 2160},
                                                   {1440, 900}, {1680, 1050}, {1920, 1200}, {2560, 1600}};
 static const NSUInteger ADCorrectionSizeCount = sizeof(ADCorrectionSizes) / sizeof(ADCorrectionSizes[0]);
+static BOOL ADIsCorrectionSize(NSUInteger width, NSUInteger height) {
+    for (NSUInteger i = 0; i < ADCorrectionSizeCount; ++i) if (ADCorrectionSizes[i][0] == width && ADCorrectionSizes[i][1] == height) return YES;
+    return NO;
+}
+// The requested size first (macOS shows the first mode), then all the others.
+static NSArray *ADModeList(Class modeClass, NSUInteger width, NSUInteger height, BOOL allSizes) {
+    NSMutableArray *modes = [NSMutableArray arrayWithObject:[[modeClass alloc] initWithWidth:width height:height refreshRate:60.0]];
+    if (allSizes) {
+        for (NSUInteger i = 0; i < ADCorrectionSizeCount; ++i) {
+            if (ADCorrectionSizes[i][0] == width && ADCorrectionSizes[i][1] == height) continue;
+            [modes addObject:[[modeClass alloc] initWithWidth:ADCorrectionSizes[i][0] height:ADCorrectionSizes[i][1] refreshRate:60.0]];
+        }
+    }
+    return modes;
+}
 static unsigned int ADLocalProfile(NSUInteger width, NSUInteger height) {
     if (width == 2560 && height == 1440) return 1;
     if (width == 3200 && height == 1800) return 2;
@@ -119,10 +134,7 @@ static NSString *ADLayoutKey(NSUInteger slot) {
         if (self.screenSlot == 2) d.productID = 0x5200u | ADLocalProfile(width, height);
         // Slot three: the desktop drawn by the corrected-monitor compositor. One
         // identity for all its sizes (they are modes of the same display).
-        BOOL allSizes = NO;
-        if (self.screenSlot == 3) {
-            for (NSUInteger i = 0; i < ADCorrectionSizeCount; ++i) if (ADCorrectionSizes[i][0] == width && ADCorrectionSizes[i][1] == height) allSizes = YES;
-        }
+        BOOL allSizes = self.screenSlot == 3 && ADIsCorrectionSize(width, height);
         if (self.screenSlot == 3) d.productID = allSizes ? 0x5310u : 0x5300u | ADLocalProfile(width, height);
         if (allSizes) {
             serial = 0x53100001u;
@@ -143,14 +155,7 @@ static NSString *ADLayoutKey(NSUInteger slot) {
         // hidden 2× backing store. macOS still lists smaller default modes, so
         // the helper selects this exact one once the display is online.
         s.hiDPI = 0;
-        NSMutableArray *modes = [NSMutableArray arrayWithObject:[[modeClass alloc] initWithWidth:width height:height refreshRate:60.0]];
-        if (allSizes) {
-            for (NSUInteger i = 0; i < ADCorrectionSizeCount; ++i) {
-                if (ADCorrectionSizes[i][0] == width && ADCorrectionSizes[i][1] == height) continue;
-                [modes addObject:[[modeClass alloc] initWithWidth:ADCorrectionSizes[i][0] height:ADCorrectionSizes[i][1] refreshRate:60.0]];
-            }
-        }
-        s.modes = modes;
+        s.modes = ADModeList(modeClass, width, height, allSizes);
         if (!_screen || ![_screen applySettings:s]) {
             _screen = nil; if (error) *error = @"macOS rechazó la pantalla virtual."; return NO;
         }
@@ -185,6 +190,31 @@ static NSString *ADLayoutKey(NSUInteger slot) {
     _layoutConfiguring = NO;
     _layoutTopologyDirty |= (flags & (kCGDisplayAddFlag | kCGDisplayRemoveFlag | kCGDisplayEnabledFlag | kCGDisplayDisabledFlag)) != 0;
     [_layoutLock unlock];
+}
+// Another size of the corrected desktop, on the same display (no display is
+// removed or added). In the process that owns the display it is applied here;
+// otherwise the helper is told and does it (macOS 26 shows no list of modes of
+// a virtual display, so they cannot be chosen from outside).
+- (BOOL)selectWidth:(NSUInteger)width height:(NSUInteger)height {
+    if (self.screenSlot != 3 || !ADIsCorrectionSize(width, height)) return NO;
+    if (_helper) {
+        if (!_helper.running || !_helperInput) return NO;
+        NSData *command = [[NSString stringWithFormat:@"size %lu %lu\n", (unsigned long)width, (unsigned long)height] dataUsingEncoding:NSUTF8StringEncoding];
+        @try { [_helperInput.fileHandleForWriting writeData:command]; } @catch (NSException *exception) { return NO; }
+        return YES;
+    }
+    if (!_screen) return NO;
+    Class modeClass = NSClassFromString(@"CGVirtualDisplayMode"), settingsClass = NSClassFromString(@"CGVirtualDisplaySettings");
+    if (!modeClass || !settingsClass) return NO;
+    // Only that size: with several, macOS 26 picks one itself (and lists none,
+    // so the right one cannot be selected afterwards).
+    @try {
+        CGVirtualDisplaySettings *s = [[settingsClass alloc] init];
+        s.hiDPI = 0;
+        s.modes = ADModeList(modeClass, width, height, NO);
+        if (![_screen applySettings:s]) return NO;
+    } @catch (NSException *exception) { return NO; }
+    return YES;
 }
 - (BOOL)resizeWidth:(NSUInteger)width height:(NSUInteger)height error:(NSString **)error {
     [self destroy];
@@ -358,6 +388,14 @@ static NSString *ADLayoutKey(NSUInteger slot) {
     deadline = [NSDate dateWithTimeIntervalSinceNow:3];
     while (selected == 1 && (CGDisplayPixelsWide(screen.displayID) != width || CGDisplayPixelsHigh(screen.displayID) != height) && deadline.timeIntervalSinceNow > 0)
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    // macOS 26 lists no modes of a virtual display and, given several, picks one
+    // itself: give the corrected desktop only the requested size.
+    if ((CGDisplayPixelsWide(screen.displayID) != width || CGDisplayPixelsHigh(screen.displayID) != height) && [screen selectWidth:width height:height]) {
+        selected = 1;
+        deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+        while ((CGDisplayPixelsWide(screen.displayID) != width || CGDisplayPixelsHigh(screen.displayID) != height) && deadline.timeIntervalSinceNow > 0)
+            [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
     if (CGDisplayPixelsWide(screen.displayID) != width || CGDisplayPixelsHigh(screen.displayID) != height) {
         [screen destroy]; close(lease); printf("ERROR:macOS no activó %lu × %lu en la pantalla virtual. Prueba un tamaño menor.\n", (unsigned long)width, (unsigned long)height); fflush(stdout); return 1;
     }
@@ -366,12 +404,36 @@ static NSString *ADLayoutKey(NSUInteger slot) {
     if (selected == 1) [screen restoreLayout];
     printf("%u\n", screen.displayID); fflush(stdout);
     NSLock *lock = [[NSLock alloc] init]; __block BOOL alive = YES;
+    NSMutableData *received = [NSMutableData data];
+    NSMutableArray<NSString *> *commands = [NSMutableArray array];
     NSFileHandle *input = [NSFileHandle fileHandleWithStandardInput];
     input.readabilityHandler = ^(NSFileHandle *handle) {
-        if (handle.availableData.length == 0) { [lock lock]; alive = NO; [lock unlock]; }
+        NSData *data = handle.availableData;
+        [lock lock];
+        if (data.length == 0) alive = NO;
+        else if (received.length + data.length <= 4096) {
+            [received appendData:data];
+            while (YES) {
+                const char *bytes = received.bytes;
+                const void *newline = memchr(bytes, '\n', received.length);
+                if (!newline) break;
+                NSUInteger length = (const char *)newline - bytes;
+                NSString *line = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+                if (line) [commands addObject:line];
+                [received replaceBytesInRange:NSMakeRange(0, length + 1) withBytes:NULL length:0];
+            }
+        } else alive = NO;
+        [lock unlock];
     };
     while (YES) {
-        [lock lock]; BOOL running = alive; [lock unlock]; if (!running) break;
+        [lock lock]; BOOL running = alive; NSArray<NSString *> *todo = [commands copy]; [commands removeAllObjects]; [lock unlock];
+        if (!running) break;
+        for (NSString *line in todo) {
+            NSArray<NSString *> *parts = [line componentsSeparatedByString:@" "];
+            if (parts.count != 3 || ![parts[0] isEqualToString:@"size"]) continue;
+            NSUInteger w = (NSUInteger)parts[1].integerValue, h = (NSUInteger)parts[2].integerValue;
+            if (![screen selectWidth:w height:h]) NSLog(@"PRISON corrección: el ayudante no pudo cambiar el escritorio a %lu × %lu", (unsigned long)w, (unsigned long)h);
+        }
         @autoreleasepool {
             NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05] inMode:NSDefaultRunLoopMode dequeue:YES];
             if (event) [NSApp sendEvent:event];

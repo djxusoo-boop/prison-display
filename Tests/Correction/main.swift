@@ -129,5 +129,31 @@ if let source = try? String(contentsOfFile: "Sources/VirtualDisplay.m", encoding
     let pairs = stride(from: 0, to: numbers.count - 1, by: 2).map { [numbers[$0], numbers[$0 + 1]] }
     check(pairs == CorrectionSettings.desktopSizes.map { [$0.0, $0.1] }, "el escritorio virtual ofrece exactamente los tamaños del menú Escritorio (\(pairs.count))")
 } else { check(false, "se lee la lista de tamaños del escritorio virtual") }
+// Brillo, contraste y color (a TV with no menu): saved, shared and checked.
+var picture = CorrectionSettings(); picture.brightness = 0.2; picture.contrast = 1.3; picture.saturation = 0.8
+let pictureBack = try? JSONDecoder().decode(CorrectionSettings.self, from: JSONEncoder().encode(picture))
+check(pictureBack?.brightness == 0.2 && pictureBack?.contrast == 1.3 && pictureBack?.saturation == 0.8 && pictureBack?.pictureChanged == true, "brillo, contraste y color se guardan")
+check(!CorrectionSettings().pictureChanged, "sin tocar nada la imagen sale tal cual (sin filtro)")
+let olderJSON = #"{"desktopWidth":1600,"desktopHeight":900,"scale":0.78,"offsetX":0,"offsetY":0,"left":0,"right":0,"top":0,"bottom":0}"#
+let olderBack = try? JSONDecoder().decode(CorrectionSettings.self, from: Data(olderJSON.utf8))
+check(olderBack != nil && olderBack?.pictureChanged == false && olderBack?.scale == 0.78, "los ajustes de versiones anteriores se leen sin cambiar la imagen")
+check((try? CorrectionShare(data: CorrectionShare(monitor: "34a9-a027-636", settings: picture, auto: true, mode: nil, updated: 1).data)) != nil, "otro Mac acepta brillo, contraste y color razonables")
+var impossible = picture; impossible.contrast = 9
+check((try? CorrectionShare(data: CorrectionShare(monitor: "34a9-a027-636", settings: impossible, auto: true, mode: nil, updated: 1).data)) == nil, "otro Mac rechaza un contraste imposible")
+for (name, preset) in CorrectionSettings.picturePresets {
+    var each = CorrectionSettings(); each.picture = preset
+    check((try? CorrectionShare(data: CorrectionShare(monitor: "34a9-a027-636", settings: each, auto: true, mode: nil, updated: 1).data)) != nil, "el ajuste «\(name)» está dentro de los límites")
+    check(each.picture == preset, "el ajuste «\(name)» se guarda tal cual")
+}
+check(CorrectionSettings.picturePresets.first?.1 == CorrectionSettings.Picture() && !CorrectionSettings().pictureChanged, "«Normal» es la imagen sin tocar")
+var neutral = CorrectionSettings(); neutral.picture = CorrectionSettings.Picture()
+check(neutral.brightness == nil && neutral.sharpness == nil && neutral.gamma == nil && neutral.temperature == nil, "la imagen sin tocar no guarda valores (versiones anteriores la leen igual)")
+var sharp = CorrectionSettings(); sharp.sharpness = -0.4; sharp.gamma = 0.8; sharp.temperature = 0.5
+let sharpBack = try? JSONDecoder().decode(CorrectionSettings.self, from: JSONEncoder().encode(sharp))
+check(sharpBack?.sharpness == -0.4 && sharpBack?.gamma == 0.8 && sharpBack?.temperature == 0.5, "nitidez, gamma y temperatura se guardan")
+impossible = picture; impossible.gamma = 4
+check((try? CorrectionShare(data: CorrectionShare(monitor: "34a9-a027-636", settings: impossible, auto: true, mode: nil, updated: 1).data)) == nil, "otro Mac rechaza una gamma imposible")
+impossible = picture; impossible.brightness = -3
+check((try? CorrectionShare(data: CorrectionShare(monitor: "34a9-a027-636", settings: impossible, auto: true, mode: nil, updated: 1).data)) == nil, "otro Mac rechaza un brillo imposible")
 UserDefaults().removePersistentDomain(forName: suite)
 print("RESULT \(checks) checks \(failures) failures"); exit(failures == 0 ? 0 : 1)

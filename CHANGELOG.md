@@ -1,3 +1,10 @@
+## 0.4.40 · Menú de imagen para la TV y cambio de Escritorio en macOS 26
+
+- Nuevo apartado «4 · IMAGEN» en Corregir monitor, el menú de una TV que no tiene: Brillo, Contraste, Color, Nitidez (más suave o más marcada), Gamma (sombras) y Temperatura (cálida o fría), con los ajustes Normal, Vivo, Cine, Ordenador · texto nítido, Más luz y Noche · suave, y el botón «Imagen original». Se aplica solo a la imagen dibujada (los bordes negros siguen negros), lo hace la tarjeta gráfica y, con «Normal», no hay ningún filtro. Se guarda y se comparte con los otros Mac como el resto de ajustes del monitor.
+- Arreglo (MacBook Air, macOS 26): con la 0.4.39 Corregir monitor podía no arrancar, porque macOS 26, si el escritorio virtual ofrece varios tamaños, escoge él uno (y no deja ver la lista). Ahora el ayudante que crea el escritorio le da solo el tamaño pedido, y cambiar el Escritorio lo hace ese mismo ayudante sobre la misma pantalla, en menos de medio segundo. En macOS 12 (el iMac) sigue el cambio de resolución normal.
+- Si un cambio de Escritorio no se completa, la app vuelve sola al método anterior (crear el escritorio de nuevo) en vez de quedarse a medias.
+- Pruebas: en el Air con un monitor de prueba (26 comprobaciones: cambios de Escritorio con la imagen viva, filtros que cambian de verdad los píxeles que recibe el monitor, cambio de resolución del monitor) y en el iMac con la TV (brillo, ajustes, suavizado, Normal y cambio de Escritorio, sin fallos).
+
 ## 0.4.39 · Corregir monitor sin parpadeos y con la señal a elegir
 
 - Cambiar el Escritorio ya no hace parpadear las pantallas: el escritorio virtual se crea una sola vez con todos sus tamaños y cambiar de tamaño es un cambio de resolución de esa pantalla, sin quitarla ni ponerla. Antes se borraba y se creaba otra, y macOS reorganizaba todas las pantallas durante unos segundos. Comprobado en el iMac: ninguna pantalla real cambia de señal (solo llegan 3 avisos ligeros en vez de 9 con pantallas quitadas y añadidas).

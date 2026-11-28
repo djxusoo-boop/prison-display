@@ -10,6 +10,8 @@
 @property(nonatomic) NSUInteger screenSlot;
 - (BOOL)createWidth:(NSUInteger)width height:(NSUInteger)height error:(NSString **)error;
 - (BOOL)resizeWidth:(NSUInteger)width height:(NSUInteger)height error:(NSString **)error;
+// Another size of the corrected desktop (slot three) on the same display.
+- (BOOL)selectWidth:(NSUInteger)width height:(NSUInteger)height;
 - (void)destroy;
 @end
 
