@@ -1089,7 +1089,22 @@ final class CorrectionPage: NSObject {
     @objc private func chooseSignal() {
         guard let id = selected, signalSizes.indices.contains(signalPopup.indexOfSelectedItem) else { showSignals(); return }
         let s = signalSizes[signalPopup.indexOfSelectedItem]
-        if let current = CGDisplayCopyDisplayMode(id), current.width == s.width, current.height == s.height { return }
+        applySignal(id, width: s.width, height: s.height)
+    }
+    // For the menu bar icon: the monitor in use, its signals and the presets.
+    var menuMonitor: CGDirectDisplayID? { engine.active ? engine.physical : (selected ?? CorrectionDisplays.candidates().first) }
+    var menuPreset: Int? { CorrectionSettings.picturePresets.firstIndex(where: { $0.1 == settings.picture }) }
+    func menuApplyPreset(_ index: Int) {
+        guard CorrectionSettings.picturePresets.indices.contains(index) else { return }
+        settings.picture = CorrectionSettings.picturePresets[index].1; showSettings(); changed(guide: false)
+    }
+    func menuApplySignal(width: Int, height: Int) {
+        guard let id = menuMonitor else { return }
+        applySignal(id, width: width, height: height)
+    }
+    private func applySignal(_ id: CGDirectDisplayID, width: Int, height: Int) {
+        if let current = CGDisplayCopyDisplayMode(id), current.width == width, current.height == height { return }
+        let s = (width: width, height: height)
         CorrectionStore.setSignal(id, width: s.width, height: s.height)
         refresh("Señal cambiada a \(s.width) × \(s.height). La TV tarda un par de segundos en volver a mostrar la imagen.")
         CorrectionEngine.onRunLoop(after: 2.5) { [weak self] in

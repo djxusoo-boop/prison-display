@@ -2272,6 +2272,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #else
         engine.onSessionActive = { [weak self] in DispatchQueue.main.async {
             self?.sessionHasImage = true; self?.rememberCurrentSession(); self?.renderDevices()
+            if self?.showViewerWhenConnected == true { self?.showViewerWhenConnected = false; self?.showViewer() }
         } }
         #endif
         let stateCard = card("ESTADO", in: root)
@@ -2536,7 +2537,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             #if SENDER
             key.stringValue = profile.key; start()
             #else
-            do { connect(try profile.link(), previouslyApproved: true) } catch { engine.reportStartFailure("\(error)") }
+            do { connect(try profile.link(), previouslyApproved: true, quiet: true) } catch { engine.reportStartFailure("\(error)") }
             #endif
             return
         }
@@ -2572,7 +2573,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     #if SENDER
                     self.key.stringValue = profile.key; self.start()
                     #else
-                    self.connect(link, previouslyApproved: true)
+                    self.connect(link, previouslyApproved: true, quiet: true)
                     #endif
                 } catch {
                     let message = "\(error)"
@@ -2651,6 +2652,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func stop() {
         cancelTrustRecovery()
         #if !SENDER
+        showViewerWhenConnected = false
         awaitingPairing = false; pairingAttempt = UUID()
         discoveryRetry?.cancel(); discoveryRetry = nil; discoveryGeneration = UUID()
         browser?.cancel(); browser = nil
@@ -3337,14 +3339,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             connect(try ConnectionLink(url))
         } catch { status.stringValue = "\(error)" }
     }
-    func connect(_ link: ConnectionLink, previouslyApproved: Bool = false) {
+    // `quiet`: an automatic reconnection (app opened, saved connection). The
+    // viewer opens when the image arrives, not before: an empty «Reconectando»
+    // window invited closing it, and closing it stops the reconnection.
+    private var showViewerWhenConnected = false
+    func connect(_ link: ConnectionLink, previouslyApproved: Bool = false, quiet: Bool = false) {
         guard !hosted || workspaceActive else { return }
+        showViewerWhenConnected = quiet
         awaitingPairing = false; pairingAttempt = UUID()
         cancelTrustRecovery()
         discoveryRetry?.cancel(); discoveryRetry = nil; discoveryGeneration = UUID()
         browser?.cancel(); browser = nil
         currentSessionLink = link; sessionHasImage = false; connectedPeerName = nil
-        do { try engine.connect(endpoint: link.endpoint, key: link.key, fallback: previouslyApproved || link.serviceName == nil ? nil : link.hostEndpoint, previouslyApproved: previouslyApproved); showViewer() }
+        do { try engine.connect(endpoint: link.endpoint, key: link.key, fallback: previouslyApproved || link.serviceName == nil ? nil : link.hostEndpoint, previouslyApproved: previouslyApproved); if !quiet { showViewer() } }
         catch { status.stringValue = "\(error)" }
     }
     func application(_ application: NSApplication, open urls: [URL]) {

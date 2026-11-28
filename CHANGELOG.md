@@ -1,3 +1,10 @@
+## 0.4.42 · Reconexión sin ventanas vacías y ajustes en el icono
+
+- Al abrir la app con una conexión guardada (después de reiniciar o actualizar), el Mac que recibe sigue reintentando en silencio hasta que el otro está listo y abre el visor cuando llega la imagen. Antes abría enseguida una ventana «Reconectando» vacía y, al cerrarla, la reconexión se detenía para siempre.
+- Nota: la conexión guardada vive en el Llavero y la app no tiene identificador de desarrollador de Apple, así que después de cada actualización macOS pide una vez «Permitir siempre» en cada Mac (la app muestra el aviso sola al abrirse).
+- Icono de la barra de arriba: submenús «Imagen» (Normal, Vivo, Cine, Ordenador · texto nítido, Más luz, Noche · suave) y «Señal al monitor», para cambiarlos sin abrir la ventana.
+- Tools/BeoVision: crea el archivo de pantalla que enseña a macOS los modos reales de una BeoVision 4-50 (1360/1366 × 768 a 48,4 kHz, 1280 × 1024, 1024 × 768, y 1920 × 1080 y 1280 × 720 de reserva) en vez del EDID de fábrica, que viene mal escrito.
+
 ## 0.4.41 · Icono en la barra de arriba
 
 - PRISON DISPLAY pone su logo en la barra de arriba, junto al reloj, en todos los Mac (también en el iMac, donde macOS 12 no enseña nada mientras la app trabaja). Su menú abre la ventana aunque esté minimizada, muestra si Corregir monitor está activo y en qué monitor, lo empieza o lo detiene, lleva a sus ajustes y cierra la app. El icono es una pantallita con el logo dentro (Prison Launchpad pone el logo solo, así no se confunden), y macOS lo pinta en negro o en blanco según la barra.

@@ -658,6 +658,24 @@ extension PrisonWorkspaceController: NSMenuDelegate {
                 add("Corregir monitor: parado", nil, enabled: false)
                 add("Empezar la corrección", #selector(startCorrectionFromMenuBar), enabled: !CorrectionDisplays.candidates().isEmpty)
             }
+            // The TV's picture and signal, without opening the window.
+            let picture = NSMenuItem(title: "Imagen", action: nil, keyEquivalent: ""), pictureMenu = NSMenu()
+            for (index, preset) in CorrectionSettings.picturePresets.enumerated() {
+                let entry = NSMenuItem(title: preset.0, action: #selector(choosePresetFromMenuBar(_:)), keyEquivalent: "")
+                entry.target = self; entry.tag = index; entry.state = page.menuPreset == index ? .on : .off; pictureMenu.addItem(entry)
+            }
+            if page.menuPreset == nil { pictureMenu.addItem(.separator()); let own = NSMenuItem(title: "Personalizado (tus ajustes)", action: nil, keyEquivalent: ""); own.state = .on; own.isEnabled = false; pictureMenu.addItem(own) }
+            picture.submenu = pictureMenu; menu.addItem(picture)
+            if let monitor = page.menuMonitor {
+                let current = CGDisplayCopyDisplayMode(monitor)
+                let signal = NSMenuItem(title: "Señal al monitor", action: nil, keyEquivalent: ""), signalMenu = NSMenu()
+                for size in CorrectionDisplays.signals(monitor) {
+                    let entry = NSMenuItem(title: "\(size.width) × \(size.height)", action: #selector(chooseSignalFromMenuBar(_:)), keyEquivalent: "")
+                    entry.target = self; entry.representedObject = [size.width, size.height]
+                    entry.state = current?.width == size.width && current?.height == size.height ? .on : .off; signalMenu.addItem(entry)
+                }
+                signal.submenu = signalMenu; signal.isEnabled = signalMenu.numberOfItems > 0; menu.addItem(signal)
+            }
             add("Ajustes de Corregir monitor…", #selector(openCorrectionFromMenuBar))
         }
         menu.addItem(.separator())
@@ -680,6 +698,14 @@ extension PrisonWorkspaceController: NSMenuDelegate {
         _ = page.setActive(false)
     }
     @objc func quitFromMenuBar() { NSApp.terminate(nil) }
+    @objc func choosePresetFromMenuBar(_ item: NSMenuItem) {
+        guard #available(macOS 12.3, *), let page = correctionPageStorage as? CorrectionPage else { return }
+        page.menuApplyPreset(item.tag)
+    }
+    @objc func chooseSignalFromMenuBar(_ item: NSMenuItem) {
+        guard #available(macOS 12.3, *), let page = correctionPageStorage as? CorrectionPage, let size = item.representedObject as? [Int], size.count == 2 else { return }
+        page.menuApplySignal(width: size[0], height: size[1])
+    }
     // A little screen with the white drawing of the logo inside, as a template:
     // macOS paints it black or white to match the menu bar. (Prison Launchpad
     // shows the logo alone: the screen tells the two apart.)
