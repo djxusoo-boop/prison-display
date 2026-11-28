@@ -1,3 +1,10 @@
+## 0.4.43 · Cuidar la tele de plasma y su resolución propia con un botón
+
+- Nuevo apartado «5 · CUIDAR LA TELE DE PLASMA» en Corregir monitor. La BeoVision 4-50 es de plasma y se marca con imágenes fijas; su menú tenía protecciones y, sin la caja BeoSystem, ahora las hace la app: mueve la imagen 1 o 2 píxeles cada minuto y medio (no se nota), pone la tele en negro poco a poco si la imagen se queda quieta el rato elegido (nadie toca el ratón ni el teclado y no se mueve nada; un vídeo en marcha no la apaga) y vuelve en cuanto algo se mueve. «Limpiar marcas» pasa una barra blanca por toda la tele el tiempo elegido. Las bandas de los lados pueden ser negras o grises. En una tele de plasma conocida viene puesto; en otros monitores, quitado.
+- «Poner la tele en negro» (en la página y en el icono de arriba): lo más parecido a apagar una tele sin botón; en negro un plasma casi no gasta.
+- «Resolución propia» (solo con la BeoVision): un botón instala el archivo de pantalla que le da a macOS su resolución de verdad (1366 × 768). macOS pide la contraseña en su propia ventana; luego el Mac vuelve a detectar la tele sin desenchufarla, ofrece probarla sin márgenes con un escritorio 16:9 que ocupa toda la tele, y si no se pulsa «Se ve bien» vuelve sola a la señal de antes en 20 segundos. El mismo botón lo quita.
+- Cada señal al monitor guarda sus propios márgenes, escala y escritorio: al cambiar de señal vuelven los que tenía (solo en este Mac).
+
 ## 0.4.42 · Reconexión sin ventanas vacías y ajustes en el icono
 
 - Al abrir la app con una conexión guardada (después de reiniciar o actualizar), el Mac que recibe sigue reintentando en silencio hasta que el otro está listo y abre el visor cuando llega la imagen. Antes abría enseguida una ventana «Reconectando» vacía y, al cerrarla, la reconexión se detenía para siempre.

@@ -155,5 +155,55 @@ impossible = picture; impossible.gamma = 4
 check((try? CorrectionShare(data: CorrectionShare(monitor: "34a9-a027-636", settings: impossible, auto: true, mode: nil, updated: 1).data)) == nil, "otro Mac rechaza una gamma imposible")
 impossible = picture; impossible.brightness = -3
 check((try? CorrectionShare(data: CorrectionShare(monitor: "34a9-a027-636", settings: impossible, auto: true, mode: nil, updated: 1).data)) == nil, "otro Mac rechaza un brillo imposible")
+// Cuidar el plasma: la órbita, el negro con la imagen quieta y las bandas.
+var ring = Set<[Int]>(), steady = true
+for step in 0..<16 {
+    let a = PlasmaCare.orbit(step), b = PlasmaCare.orbit(step + 1)
+    ring.insert([Int(a.x), Int(a.y)])
+    steady = steady && abs(a.x - b.x) + abs(a.y - b.y) == 1 && abs(a.x) <= 2 && abs(a.y) <= 2
+}
+check(ring.count == 16 && steady && PlasmaCare.orbit(16) == PlasmaCare.orbit(0) && PlasmaCare.orbit(-1) == PlasmaCare.orbit(15), "la órbita recorre 16 sitios a 2 px como mucho, de 1 en 1 px, y vuelve al principio")
+let stillPicture = [UInt8](repeating: 100, count: PlasmaCare.columns * PlasmaCare.rows)
+var blink = stillPicture; blink[5] = 255
+var video = stillPicture; for i in 0..<200 { video[i] = 10 }
+var noise = stillPicture; for i in noise.indices { noise[i] = 100 &+ UInt8(i % 9) }
+check(PlasmaCare.changed(stillPicture, stillPicture) == 0 && PlasmaCare.changed(stillPicture, blink) < PlasmaCare.stillShare && PlasmaCare.changed(stillPicture, video) >= PlasmaCare.stillShare, "un cursor que parpadea no cuenta como imagen que se mueve; un vídeo sí")
+check(PlasmaCare.changed(stillPicture, noise) == 0, "el ruido pequeño de la señal no cuenta como cambio")
+check(CorrectionSettings().orbitOn(plasma: true) && !CorrectionSettings().orbitOn(plasma: false) && CorrectionSettings().idleMinutes(plasma: true) == 15 && CorrectionSettings().idleMinutes(plasma: false) == 0 && CorrectionSettings().bandGrey == 0, "en un plasma los cuidados vienen puestos; en otro monitor, quitados")
+var care = CorrectionSettings(); care.orbit = false; care.idleBlack = 30; care.bands = 0.1
+let careBack = try? JSONDecoder().decode(CorrectionSettings.self, from: JSONEncoder().encode(care))
+check(careBack == care && careBack?.orbitOn(plasma: true) == false && careBack?.idleMinutes(plasma: true) == 30 && careBack?.bandGrey == 0.1, "los cuidados del plasma se guardan")
+check((try? CorrectionShare(data: CorrectionShare(monitor: "34a9-a027-636", settings: care, auto: true, mode: nil, updated: 1).data)) != nil, "otro Mac acepta los cuidados del plasma")
+var wrongCare = care; wrongCare.idleBlack = 5000
+check((try? CorrectionShare(data: CorrectionShare(monitor: "34a9-a027-636", settings: wrongCare, auto: true, mode: nil, updated: 1).data)) == nil, "otro Mac rechaza un tiempo de negro imposible")
+wrongCare = care; wrongCare.bands = 0.9
+check((try? CorrectionShare(data: CorrectionShare(monitor: "34a9-a027-636", settings: wrongCare, auto: true, mode: nil, updated: 1).data)) == nil, "otro Mac rechaza unas bandas casi blancas")
+check(olderBack?.orbit == nil && olderBack?.idleBlack == nil && olderBack?.bands == nil, "los ajustes de antes no traen cuidados: se usan los del monitor")
+var hugeBands = CorrectionSettings(); hugeBands.bands = .infinity
+check(hugeBands.bandGrey == 0, "unas bandas inválidas se quedan negras")
+// Cada señal guarda su tamaño y su posición.
+var placed = CorrectionSettings(); placed.left = 181; placed.right = 39; placed.offsetX = -33; placed.scale = 1.02; placed.desktopWidth = 1440; placed.desktopHeight = 900
+CorrectionStore.saveGeometry(placed, monitor: 0, width: 1280, height: 720)
+check(CorrectionStore.geometry(monitor: 0, width: 1280, height: 720) == placed.geometry && CorrectionStore.geometry(monitor: 0, width: 1366, height: 768) == nil, "cada señal guarda sus márgenes")
+var withPicture = CorrectionSettings(); withPicture.brightness = 0.17; withPicture.geometry = placed.geometry
+check(withPicture.left == 181 && withPicture.offsetX == -33 && withPicture.desktopWidth == 1440 && withPicture.brightness == 0.17, "cambiar el tamaño y la posición no toca la imagen")
+check(CorrectionStore.shares().compactMap({ try? CorrectionShare(data: $0) }).allSatisfy({ !$0.monitor.contains("signal") }), "los márgenes de cada señal no se envían a otros Macs")
+let fullPicture = CorrectionSettings.fullGeometry(desktopWidth: 1600, desktopHeight: 900)
+check(fullPicture.left == 0 && fullPicture.right == 0 && fullPicture.scale == 1 && fullPicture.offsetX == 0 && CorrectionSettings.desktopSizes.contains(where: { $0 == (1600, 900) }), "la resolución propia empieza sin márgenes con un escritorio 16:9 de la lista")
+// El archivo de la BeoVision: el mismo que hace Tools/BeoVision/crear-archivo.py.
+let beo = DisplayOverride.beoVision, edid = [UInt8](beo.edid)
+check(edid.count == 256 && Array(edid[0..<8]) == [0, 255, 255, 255, 255, 255, 255, 0] && edid[0..<128].reduce(0, { ($0 + Int($1)) & 255 }) == 0 && edid[128..<256].reduce(0, { ($0 + Int($1)) & 255 }) == 0, "el EDID de la BeoVision está bien formado")
+check(edid[8] == 0x34 && edid[9] == 0xa9 && edid[10] == 0x27 && edid[11] == 0xa0, "el EDID conserva el fabricante y el modelo: los ajustes guardados siguen valiendo")
+check(beo.path == "/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-34a9/DisplayProductID-a027", "se instala donde macOS lo busca")
+let beoPlist = (try? PropertyListSerialization.propertyList(from: beo.plist, format: nil)) as? [String: Any]
+check(beoPlist?["DisplayVendorID"] as? Int == 0x34a9 && beoPlist?["DisplayProductID"] as? Int == 0xa027 && beoPlist?["IODisplayEDID"] as? Data == beo.edid, "el archivo lleva el EDID y los números de la tele")
+let generated = FileManager.default.temporaryDirectory.appendingPathComponent("beo-\(UUID().uuidString).plist")
+let python = Process(); python.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+python.arguments = ["Tools/BeoVision/crear-archivo.py", generated.path]; python.standardOutput = FileHandle.nullDevice
+if (try? python.run()) != nil { python.waitUntilExit() }
+let fromPython = (try? Data(contentsOf: generated)).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+check(fromPython?["IODisplayEDID"] as? Data == beo.edid && fromPython?["DisplayProductName"] as? String == beo.name, "el EDID de la app es el mismo que genera Tools/BeoVision/crear-archivo.py")
+try? FileManager.default.removeItem(at: generated)
+check(beo.native.first.map({ $0.width == 1366 && $0.height == 768 }) ?? false, "la resolución propia es 1366 × 768")
 UserDefaults().removePersistentDomain(forName: suite)
 print("RESULT \(checks) checks \(failures) failures"); exit(failures == 0 ? 0 : 1)

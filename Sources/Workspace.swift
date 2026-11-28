@@ -654,6 +654,9 @@ extension PrisonWorkspaceController: NSMenuDelegate {
             if page.engine.active {
                 add("Corregir monitor: activo en \(CorrectionDisplays.name(page.engine.physical))", nil, enabled: false)
                 add("Detener la corrección", #selector(stopCorrectionFromMenuBar))
+                // A TV with no power button: black is the nearest to switching it off.
+                add(page.engine.black == nil ? "Poner la tele en negro" : "Encender la imagen de la tele", #selector(toggleBlackFromMenuBar))
+                add(page.engine.cleaningUntil == nil ? "Limpiar marcas de la tele (15 min)" : "Parar la limpieza de marcas", #selector(toggleCleaningFromMenuBar))
             } else {
                 add("Corregir monitor: parado", nil, enabled: false)
                 add("Empezar la corrección", #selector(startCorrectionFromMenuBar), enabled: !CorrectionDisplays.candidates().isEmpty)
@@ -698,6 +701,14 @@ extension PrisonWorkspaceController: NSMenuDelegate {
         _ = page.setActive(false)
     }
     @objc func quitFromMenuBar() { NSApp.terminate(nil) }
+    @objc func toggleBlackFromMenuBar() {
+        guard #available(macOS 12.3, *), let page = correctionPageStorage as? CorrectionPage else { return }
+        page.menuToggleBlack()
+    }
+    @objc func toggleCleaningFromMenuBar() {
+        guard #available(macOS 12.3, *), let page = correctionPageStorage as? CorrectionPage else { return }
+        page.menuToggleCleaning()
+    }
     @objc func choosePresetFromMenuBar(_ item: NSMenuItem) {
         guard #available(macOS 12.3, *), let page = correctionPageStorage as? CorrectionPage else { return }
         page.menuApplyPreset(item.tag)

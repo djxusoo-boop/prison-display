@@ -56,6 +56,34 @@ struct CorrectionSettings: Codable, Equatable {
         ("Ordenador · texto nítido", Picture(brightness: 0, contrast: 1.05, saturation: 0.9, sharpness: 0.5, gamma: 1, temperature: 0)),
         ("Más luz", Picture(brightness: 0.06, contrast: 1.05, saturation: 1.05, sharpness: 0, gamma: 0.85, temperature: 0)),
         ("Noche · suave", Picture(brightness: -0.1, contrast: 0.9, saturation: 0.9, sharpness: -0.2, gamma: 1, temperature: -0.4))]
+    // Care for a plasma panel (the BeoVision is one): still pictures mark it.
+    // nil = what suits the monitor: on for a known plasma, off for the others.
+    var orbit: Bool?        // moves the picture 1–2 px every minute and a half
+    var idleBlack: Int?     // minutes of still picture before going black; 0 = never
+    var bands: Double?      // grey of the borders around the picture; nil = black
+    static let idleRange = 0...240, bandRange = 0.0...0.15
+    func orbitOn(plasma: Bool) -> Bool { orbit ?? plasma }
+    func idleMinutes(plasma: Bool) -> Int { min(max(idleBlack ?? (plasma ? 15 : 0), Self.idleRange.lowerBound), Self.idleRange.upperBound) }
+    var bandGrey: Double { let g = bands ?? 0; return g.isFinite ? min(max(g, Self.bandRange.lowerBound), Self.bandRange.upperBound) : 0 }
+    // Size and place of the picture: they depend on the signal sent to the
+    // monitor (the TV places each one differently), so each signal keeps its own.
+    struct Geometry: Codable, Equatable {
+        var desktopWidth: Int, desktopHeight: Int
+        var scale: Double, offsetX: Double, offsetY: Double
+        var left: Double, right: Double, top: Double, bottom: Double
+        var screenAspect: Double?, width: Double?
+    }
+    var geometry: Geometry {
+        get { Geometry(desktopWidth: desktopWidth, desktopHeight: desktopHeight, scale: scale, offsetX: offsetX, offsetY: offsetY, left: left, right: right, top: top, bottom: bottom, screenAspect: screenAspect, width: width) }
+        set {
+            desktopWidth = newValue.desktopWidth; desktopHeight = newValue.desktopHeight; scale = newValue.scale; offsetX = newValue.offsetX; offsetY = newValue.offsetY
+            left = newValue.left; right = newValue.right; top = newValue.top; bottom = newValue.bottom; screenAspect = newValue.screenAspect; width = newValue.width
+        }
+    }
+    // For a signal the monitor shows pixel for pixel: the whole picture, nothing moved.
+    static func fullGeometry(desktopWidth: Int, desktopHeight: Int) -> Geometry {
+        Geometry(desktopWidth: desktopWidth, desktopHeight: desktopHeight, scale: 1, offsetX: 0, offsetY: 0, left: 0, right: 0, top: 0, bottom: 0, screenAspect: nil, width: nil)
+    }
     static let screenAspects: [(String, Double?)] = [("Automática", nil), ("16:9 · TV panorámica", 16.0 / 9), ("16:10", 16.0 / 10), ("4:3", 4.0 / 3), ("5:4 · sin estirar", 5.0 / 4)]
     // The desktop drawn on the monitor: 16:9 sizes, then 16:10, each from small to large.
     static let desktopSizes: [(Int, Int)] = [(1280, 720), (1600, 900), (1920, 1080), (2048, 1152), (2560, 1440), (3200, 1800), (3840, 2160),
@@ -158,6 +186,18 @@ enum CorrectionStore {
         defaults.set([width, height], forKey: key(monitor) + ".mode"); touched(key(monitor))
         CorrectionDisplays.setMode(monitor, width: width, height: height)
     }
+    // Each signal keeps its own size and place of the picture (the TV places
+    // each one differently). Only on this Mac, like the signal itself.
+    static func saveGeometry(_ settings: CorrectionSettings, monitor: CGDirectDisplayID, width: Int, height: Int) {
+        guard let data = try? JSONEncoder().encode(settings.geometry) else { return }
+        defaults.set(data, forKey: key(monitor) + ".signal.\(width)x\(height)")
+    }
+    static func geometry(monitor: CGDirectDisplayID, width: Int, height: Int) -> CorrectionSettings.Geometry? {
+        guard let data = defaults.data(forKey: key(monitor) + ".signal.\(width)x\(height)"),
+              let g = try? JSONDecoder().decode(CorrectionSettings.Geometry.self, from: data),
+              CorrectionSettings.desktopSizes.contains(where: { $0.0 == g.desktopWidth && $0.1 == g.desktopHeight }) else { return nil }
+        return g
+    }
     static func save(_ settings: CorrectionSettings, for display: CGDirectDisplayID) {
         guard let data = try? JSONEncoder().encode(settings), defaults.data(forKey: key(display)) != data else { return }
         defaults.set(data, forKey: key(display)); touched(key(display))
@@ -227,7 +267,9 @@ struct CorrectionShare: Codable {
               s.saturation.map({ CorrectionSettings.saturationRange.contains($0) }) ?? true,
               s.sharpness.map({ CorrectionSettings.sharpnessRange.contains($0) }) ?? true,
               s.gamma.map({ CorrectionSettings.gammaRange.contains($0) }) ?? true,
-              s.temperature.map({ CorrectionSettings.temperatureRange.contains($0) }) ?? true else { throw AireError("Ajustes de monitor inválidos.") }
+              s.temperature.map({ CorrectionSettings.temperatureRange.contains($0) }) ?? true,
+              s.idleBlack.map({ CorrectionSettings.idleRange.contains($0) }) ?? true,
+              s.bands.map({ CorrectionSettings.bandRange.contains($0) }) ?? true else { throw AireError("Ajustes de monitor inválidos.") }
         self = share
     }
     var data: Data { (try? JSONEncoder().encode(self)) ?? Data() }
@@ -341,6 +383,111 @@ enum CorrectionDisplays {
     }
 }
 
+// Care for a plasma panel. Its own menu (on the BeoVision, in the BeoSystem
+// box that is missing) moved the picture a little now and then, swept marks
+// away with a white bar and greyed the borders; the corrector does it here.
+enum PlasmaCare {
+    // Monitors known to be plasma panels (maker, model).
+    static let known: [(UInt32, UInt32)] = [(0x34a9, 0xa027)]
+    static func isPlasma(_ display: CGDirectDisplayID) -> Bool {
+        known.contains { $0.0 == CGDisplayVendorNumber(display) && $0.1 == CGDisplayModelNumber(display) }
+    }
+    static let orbitSeconds = 90.0
+    // 16 places on a square 2 px around the centre, each 1 px from the last.
+    static let ring: [(Int, Int)] = [(-2, -2), (-1, -2), (0, -2), (1, -2), (2, -2), (2, -1), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (-1, 2), (-2, 2), (-2, 1), (-2, 0), (-2, -1)]
+    static func orbit(_ step: Int) -> CGPoint {
+        let p = ring[((step % ring.count) + ring.count) % ring.count]
+        return CGPoint(x: p.0, y: p.1)
+    }
+    static let idleChoices: [(String, Int)] = [("Nunca", 0), ("5 minutos", 5), ("10 minutos", 10), ("15 minutos", 15), ("30 minutos", 30), ("1 hora", 60)]
+    static let bandChoices: [(String, Double)] = [("Negras", 0), ("Gris muy oscuro", 0.05), ("Gris oscuro", 0.1)]
+    static let cleanChoices = [5, 15, 30, 60]
+    // A grid of brightness values of the picture: enough to tell a still
+    // picture from a moving one, blind to a blinking cursor or the clock.
+    static let columns = 48, rows = 27
+    static func sample(_ surface: IOSurfaceRef) -> [UInt8]? {
+        let w = IOSurfaceGetWidth(surface), h = IOSurfaceGetHeight(surface)
+        guard w >= columns, h >= rows, IOSurfaceGetBytesPerElement(surface) == 4, IOSurfaceLock(surface, .readOnly, nil) == KERN_SUCCESS else { return nil }
+        defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+        let base = IOSurfaceGetBaseAddress(surface).assumingMemoryBound(to: UInt8.self), stride = IOSurfaceGetBytesPerRow(surface)
+        var values = [UInt8](); values.reserveCapacity(columns * rows)
+        for j in 0..<rows {
+            let y = (2 * j + 1) * h / (2 * rows)
+            for i in 0..<columns {
+                let p = base + y * stride + (2 * i + 1) * w / (2 * columns) * 4   // BGRA
+                values.append(UInt8((Int(p[0]) + 2 * Int(p[1]) + Int(p[2])) / 4))
+            }
+        }
+        return values
+    }
+    // Share of the grid that changed clearly between two samples.
+    static func changed(_ a: [UInt8], _ b: [UInt8], by step: Int = 12) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return 1 }
+        var n = 0
+        for i in a.indices where abs(Int(a[i]) - Int(b[i])) > step { n += 1 }
+        return Double(n) / Double(a.count)
+    }
+    // A picture is still while less than 1 % of the grid changes (13 of 1296 points).
+    static let stillShare = 0.01
+}
+
+// A display file for a monitor whose own description (EDID) is wrong: macOS
+// reads this one instead. It goes in /Library/Displays (macOS asks for the
+// password itself) and is removed by deleting it.
+struct DisplayOverride {
+    let vendor: UInt32, product: UInt32, name: String
+    let edid: Data
+    // The panel's own resolution (sharp, the picture in its place), and a
+    // corrected desktop that fills it.
+    let native: [(width: Int, height: Int)]
+    let desktop: (width: Int, height: Int)
+    // The BeoVision 4-50 (Panasonic TH-50PHD7 panel without its BeoSystem)
+    // behind an HDMI→VGA converter, as made by Tools/BeoVision/crear-archivo.py.
+    static let beoVision = DisplayOverride(vendor: 0x34a9, product: 0xa027, name: "BeoVision 4-50",
+        edid: Data(base64Encoded: "AP///////wA0qSegNgYAAAoPAQOAbj54itr/o1hKoikXSUshSwCBgIFAYUBFQIGPYU8BAQEB3yFQsFEAJjAmtTYATGxCAAAY3yFWqlEAJjAgtTYATGxCAAAYAAAA/QAweA9uEQAKICAgICAgAAAA/ABCZW9WaXNpb240LTUwAVMCAwQAAjqAGHE4LUBYLEUATGxCAAAeAR0AclHQHiBuKFUATGxCAAAeAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOg==")!,
+        native: [(1366, 768), (1360, 768)], desktop: (1600, 900))
+    static let known = [beoVision]
+    static func entry(for display: CGDirectDisplayID) -> DisplayOverride? {
+        known.first { $0.vendor == CGDisplayVendorNumber(display) && $0.product == CGDisplayModelNumber(display) }
+    }
+    var path: String { String(format: "/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-%x/DisplayProductID-%x", vendor, product) }
+    var plist: Data {
+        let values: [String: Any] = ["DisplayProductName": name, "DisplayVendorID": Int(vendor), "DisplayProductID": Int(product), "IODisplayEDID": edid]
+        return (try? PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)) ?? Data()
+    }
+    var installed: Bool { FileManager.default.fileExists(atPath: path) }
+    // Main thread. macOS asks for the Mac's password in its own window. Returns
+    // nil when done, "" when the user cancelled, or what went wrong.
+    func install() -> String? {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("PrisonDisplay-\(UUID().uuidString).plist")
+        do { try plist.write(to: file, options: .atomic) } catch { return "no se pudo preparar el archivo (\(error.localizedDescription))" }
+        defer { try? FileManager.default.removeItem(at: file) }
+        let folder = (path as NSString).deletingLastPathComponent
+        return Self.asAdministrator("/bin/mkdir -p '\(folder)' && /bin/cp '\(file.path)' '\(path)' && /usr/sbin/chown root:wheel '\(path)' && /bin/chmod 644 '\(path)'",
+                                    prompt: "PRISON DISPLAY quiere instalar la resolución propia de la tele \(name).")
+    }
+    func remove() -> String? {
+        Self.asAdministrator("/bin/rm -f '\(path)'", prompt: "PRISON DISPLAY quiere quitar el archivo de la tele \(name).")
+    }
+    private static func asAdministrator(_ command: String, prompt: String) -> String? {
+        func quoted(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+        guard let script = NSAppleScript(source: "do shell script \(quoted(command)) with prompt \(quoted(prompt)) with administrator privileges") else { return "macOS no aceptó la orden" }
+        var error: NSDictionary?
+        script.executeAndReturnError(&error)
+        guard let error = error else { return nil }
+        if error[NSAppleScript.errorNumber] as? Int == -128 { return "" }
+        return error[NSAppleScript.errorMessage] as? String ?? "macOS no dejó hacerlo"
+    }
+    // The graphics card looks at its monitors again, as when a cable is
+    // plugged in: macOS reads the monitor's description (and this file) anew.
+    static func detectAgain(_ display: CGDirectDisplayID) -> Bool {
+        typealias Port = @convention(c) (CGDirectDisplayID) -> io_service_t
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGDisplayIOServicePort") else { return false }
+        let service = unsafeBitCast(symbol, to: Port.self)(display)
+        return service != 0 && IOServiceRequestProbe(service, 0x400) == KERN_SUCCESS   // kIOFBUserRequestProbe
+    }
+}
+
 @available(macOS 12.3, *)
 final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     private(set) var physical: CGDirectDisplayID = 0
@@ -387,6 +534,18 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     private var scheduled = false
     private var hotKey: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
+    // Care for a plasma panel (PlasmaCare): the picture moves a little now and
+    // then, goes black while it stays still, and a white bar can sweep marks.
+    private(set) var plasma = false
+    private var orbitStep = 0, lastOrbit = Date(), lastChange = Date()
+    private var careTimer: Timer?
+    private var reference: [UInt8]?
+    private var shownSurface: IOSurfaceRef?
+    enum Black { case still, byHand }
+    private(set) var black: Black?
+    private(set) var cleaningUntil: Date?
+    private let blackLayer = CALayer(), cleanLayer = CALayer(), cleanBar = CALayer()
+    var onCareChanged: (() -> Void)?
 
     // Main thread. Returns an error message, or nil once the image is on the monitor.
     private(set) var restarting = false
@@ -410,7 +569,7 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             return "El monitor debe estar conectado como pantalla ampliada (no duplicada) y no puede ser la principal."
         }
         guard ScreenCaptureAccess.permitted() else { return Self.permissionMissing }
-        self.settings = settings; physical = display
+        self.settings = settings; physical = display; plasma = PlasmaCare.isPlasma(display)
         note = CorrectionDisplays.preferSixtyHertz(display)
         let origin = knownOrigin ?? CGDisplayBounds(display).origin
         let screen = prepared ?? ADVirtualScreen(); screen.screenSlot = 3
@@ -433,6 +592,7 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         RunLoop.main.add(guardTimer!, forMode: .common)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         startCapture()
+        startCare()
         return nil
     }
 
@@ -607,6 +767,7 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         resize?.cancel(); resize = nil
         switching = false; queued = nil
         hideGuide(); guideLayer.removeFromSuperlayer()
+        stopCare()
         window?.orderOut(nil); window = nil
         imageLayer.contents = nil; shownPixel = nil
         virtual = nil
@@ -737,17 +898,100 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         let scale = window.backingScaleFactor
         let rect = CorrectionSettings.layout(frame: CGSize(width: frame.width * scale, height: frame.height * scale), desktop: CGSize(width: settings.desktopWidth, height: settings.desktopHeight), settings: settings, physicalAspect: CorrectionDisplays.physicalAspect(physical))
         imageRect = rect
+        placeImage()
+        // Capture at the drawn size: one GPU scale, sharp text. Collapse slider movement.
+        resize?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.resizeCapture(to: rect.size) }
+        resize = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+    // The picture where the layout puts it, moved by the orbit on a plasma,
+    // with the borders in their grey.
+    private func placeImage() {
+        guard let window = window, let view = window.contentView else { return }
+        let frame = CGDisplayBounds(physical).size, scale = window.backingScaleFactor
+        var rect = imageRect
+        if settings.orbitOn(plasma: plasma) { let o = PlasmaCare.orbit(orbitStep); rect = rect.offsetBy(dx: o.x, dy: o.y) }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         // Layer coordinates have their origin at the bottom; the rectangle at the top.
         imageLayer.frame = CGRect(x: rect.minX / scale, y: (frame.height * scale - rect.maxY) / scale, width: rect.width / scale, height: rect.height / scale)
         imageLayer.contentsScale = scale
         applyPicture()
+        view.layer?.backgroundColor = CGColor(gray: CGFloat(settings.bandGrey), alpha: 1)
+        if let bounds = view.layer?.bounds { blackLayer.frame = bounds; cleanLayer.frame = bounds }
         CATransaction.commit()
         if guideVisible { drawGuide() }
-        // Capture at the drawn size: one GPU scale, sharp text. Collapse slider movement.
-        resize?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.resizeCapture(to: rect.size) }
-        resize = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+    private func startCare() {
+        lastChange = Date(); lastOrbit = Date(); reference = nil; black = nil; cleaningUntil = nil
+        careTimer?.invalidate()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.careTick() }
+        RunLoop.main.add(timer, forMode: .common); careTimer = timer
+    }
+    private func stopCare() {
+        careTimer?.invalidate(); careTimer = nil
+        black = nil; cleaningUntil = nil; reference = nil; shownSurface = nil
+        cleanBar.removeAllAnimations(); cleanLayer.removeFromSuperlayer(); blackLayer.removeFromSuperlayer()
+    }
+    // Every second: the orbit, the end of a cleaning, and black after a still while.
+    private func careTick() {
+        guard window != nil else { return }
+        let now = Date()
+        if settings.orbitOn(plasma: plasma), now.timeIntervalSince(lastOrbit) >= PlasmaCare.orbitSeconds { lastOrbit = now; orbitStep += 1; placeImage() }
+        if let until = cleaningUntil, now >= until { stopCleaning() }
+        // Something going on: the keyboard or mouse (also from another Mac), or a picture that moves.
+        var moving = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) < 2
+        if let surface = shownSurface, let sample = PlasmaCare.sample(surface) {
+            if let last = reference, PlasmaCare.changed(last, sample) < PlasmaCare.stillShare {} else { reference = sample; moving = true }
+        }
+        if moving { lastChange = now; if black == .still { wake() } }
+        let minutes = settings.idleMinutes(plasma: plasma)
+        if black == nil, cleaningUntil == nil, minutes > 0, now.timeIntervalSince(lastChange) >= Double(minutes) * 60 { goBlack(.still) }
+    }
+    // «Poner la tele en negro»: the nearest to switching off a TV with no button.
+    func setBlack(_ on: Bool) { if on { goBlack(.byHand) } else { wake(byHand: true) } }
+    private func goBlack(_ reason: Black) {
+        guard let layer = window?.contentView?.layer else { return }
+        black = reason
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if blackLayer.superlayer !== layer { blackLayer.opacity = 0; layer.addSublayer(blackLayer) }
+        blackLayer.frame = layer.bounds; blackLayer.backgroundColor = CGColor(gray: 0, alpha: 1); blackLayer.zPosition = 10
+        CATransaction.commit()
+        // A slow fade when it goes black by itself: whoever is watching notices and can move the mouse.
+        CATransaction.begin(); CATransaction.setAnimationDuration(reason == .still ? 3 : 0.4); blackLayer.opacity = 1; CATransaction.commit()
+        hideGuide()
+        NSLog("PRISON corrección: tele en negro (%@)", reason == .still ? "imagen quieta" : "a mano")
+        onCareChanged?()
+    }
+    private func wake(byHand: Bool = false) {
+        guard let reason = black, byHand || reason == .still else { return }
+        black = nil; lastChange = Date()
+        CATransaction.begin(); CATransaction.setAnimationDuration(0.25); blackLayer.opacity = 0; CATransaction.commit()
+        onCareChanged?()
+    }
+    // «Limpiar marcas»: a white bar sweeps the whole screen from left to right
+    // for a while, as the plasma's own menu did, to wipe a mark that stayed.
+    func startCleaning(minutes: Int) {
+        guard let layer = window?.contentView?.layer else { return }
+        cleaningUntil = Date().addingTimeInterval(Double(max(1, minutes)) * 60)
+        let bounds = layer.bounds, bar = max(40, (bounds.width / 8).rounded())
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if cleanLayer.superlayer !== layer { layer.addSublayer(cleanLayer) }
+        cleanLayer.frame = bounds; cleanLayer.backgroundColor = CGColor(gray: 0, alpha: 1); cleanLayer.zPosition = 11
+        if cleanBar.superlayer !== cleanLayer { cleanLayer.addSublayer(cleanBar) }
+        cleanBar.frame = CGRect(x: -bar, y: 0, width: bar, height: bounds.height); cleanBar.backgroundColor = CGColor(gray: 1, alpha: 1)
+        CATransaction.commit()
+        let sweep = CABasicAnimation(keyPath: "position.x")
+        sweep.fromValue = -bar / 2; sweep.toValue = bounds.width + bar / 2; sweep.duration = 10; sweep.repeatCount = .infinity
+        cleanBar.removeAllAnimations(); cleanBar.add(sweep, forKey: "sweep")
+        hideGuide()
+        NSLog("PRISON corrección: limpiando marcas %d min", minutes)
+        onCareChanged?()
+    }
+    func stopCleaning() {
+        guard cleaningUntil != nil else { return }
+        cleaningUntil = nil; lastChange = Date(); reference = nil
+        cleanBar.removeAllAnimations(); cleanLayer.removeFromSuperlayer()
+        onCareChanged?()
     }
 
     private func configuration(size drawn: CGSize) -> SCStreamConfiguration {
@@ -798,6 +1042,7 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             self.imageLayer.contents = surface
             CATransaction.commit()
+            self.shownSurface = surface
             self.shownPixel = next // kept until replaced, so the pool does not reuse it on screen
             self.framesShown += 1
         }
@@ -856,6 +1101,7 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             self.imageLayer.contents = next
             CATransaction.commit()
+            self.shownSurface = next
             self.framesShown += 1
         }
     }
@@ -959,6 +1205,13 @@ final class CorrectionPage: NSObject {
     private let resetMarginsButton = NSButton(title: "Quitar márgenes", target: nil, action: nil)
     private let pictureButton = NSButton(title: "Imagen original", target: nil, action: nil)
     private let presetPopup = NSPopUpButton()
+    private let overrideRow = NSStackView()
+    private let overrideButton = NSButton(title: "Instalar…", target: nil, action: nil)
+    private let overrideLabel = NSTextField(wrappingLabelWithString: "")
+    private let orbitCheck = NSButton(checkboxWithTitle: "Mover la imagen 1 o 2 píxeles cada minuto y medio (no se nota)", target: nil, action: nil)
+    private let idlePopup = NSPopUpButton(), bandsPopup = NSPopUpButton(), cleanPopup = NSPopUpButton()
+    private let cleanButton = NSButton(title: "Limpiar marcas", target: nil, action: nil)
+    private let blackButton = NSButton(title: "Poner la tele en negro", target: nil, action: nil)
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private var sliders: [String: (NSSlider, NSTextField)] = [:]
     private var monitors: [CGDirectDisplayID] = []
@@ -983,7 +1236,17 @@ final class CorrectionPage: NSObject {
         row("Monitor", monitorPopup, in: first)
         signalPopup.target = self; signalPopup.action = #selector(chooseSignal)
         row("Señal al monitor", signalPopup, in: first)
-        text("Solo salen las resoluciones que el cable manda de verdad. Si la TV corre o corta la imagen, prueba otra: cada TV coloca bien unas y mal otras. Al cambiarla, la TV se queda a oscuras un par de segundos.", in: first)
+        text("Solo salen las resoluciones que el cable manda de verdad. Si la TV corre o corta la imagen, prueba otra: cada TV coloca bien unas y mal otras. Cada señal guarda sus propios márgenes. Al cambiarla, la TV se queda a oscuras un par de segundos.", in: first)
+        // A TV whose own description is wrong: a file gives macOS the right one.
+        overrideRow.orientation = .horizontal; overrideRow.alignment = .centerY; overrideRow.spacing = 12
+        let overrideTitle = NSTextField(labelWithString: "Resolución propia"); overrideTitle.font = .systemFont(ofSize: 13, weight: .medium); overrideTitle.textColor = .white
+        overrideTitle.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        overrideButton.bezelStyle = .rounded; overrideButton.target = self; overrideButton.action = #selector(overrideAction)
+        overrideLabel.font = .systemFont(ofSize: 12); overrideLabel.textColor = NSColor(calibratedWhite: 0.65, alpha: 1)
+        overrideLabel.setContentHuggingPriority(.defaultLow, for: .horizontal); overrideLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for item in [overrideTitle, overrideButton, overrideLabel] { overrideRow.addArrangedSubview(item) }
+        first.addArrangedSubview(overrideRow); overrideRow.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true
+        overrideRow.isHidden = true
         for (w, h) in CorrectionSettings.desktopSizes {
             let ratio = w * 9 == h * 16 ? "16:9" : "16:10"
             desktopPopup.addItem(withTitle: "\(w) × \(h) · \(ratio)")
@@ -1028,6 +1291,26 @@ final class CorrectionPage: NSObject {
         text("Nitidez: hacia la izquierda, más suave; hacia la derecha, bordes más marcados (útil para leer texto). Gamma: por debajo de 1 aclara las sombras; por encima las oscurece. Temperatura: a la izquierda más cálida (amarillenta), a la derecha más fría (azulada).", in: picture)
         pictureButton.bezelStyle = .rounded; pictureButton.target = self; pictureButton.action = #selector(resetPicture)
         picture.addArrangedSubview(pictureButton)
+        let care = card("5 · CUIDAR LA TELE DE PLASMA")
+        text("Las teles de plasma, como la BeoVision, se marcan si enseñan lo mismo mucho rato: la barra de menús, el Dock o las bandas negras. Su menú tenía estas protecciones; sin él, las hace la app. En una tele de plasma vienen puestas; en otros monitores, quitadas.", in: care)
+        orbitCheck.target = self; orbitCheck.action = #selector(toggleOrbit)
+        orbitCheck.attributedTitle = NSAttributedString(string: orbitCheck.title, attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 13)])
+        care.addArrangedSubview(orbitCheck)
+        for (name, _) in PlasmaCare.idleChoices { idlePopup.addItem(withTitle: name) }
+        idlePopup.target = self; idlePopup.action = #selector(chooseIdle)
+        row("Negro si no cambia en", idlePopup, in: care)
+        for (name, _) in PlasmaCare.bandChoices { bandsPopup.addItem(withTitle: name) }
+        bandsPopup.target = self; bandsPopup.action = #selector(chooseBands)
+        row("Bandas de los lados", bandsPopup, in: care)
+        text("Negro si no cambia: si la imagen se queda quieta ese rato (nadie toca el ratón ni el teclado y no se mueve nada), la tele se pone en negro poco a poco, y vuelve en cuanto tocas el ratón o algo se mueve. Un vídeo en marcha no la apaga. En negro, un plasma casi no gasta. Bandas en gris: los lados se gastan un poco, como el centro, y no se queda marcado el borde de la imagen.", in: care)
+        for minutes in PlasmaCare.cleanChoices { cleanPopup.addItem(withTitle: "\(minutes) minutos") }
+        cleanPopup.selectItem(at: 1)
+        let careButtons = NSStackView(); careButtons.orientation = .horizontal; careButtons.spacing = 10
+        for (button, action) in [(cleanButton, #selector(toggleCleaning)), (blackButton, #selector(toggleBlack))] { button.bezelStyle = .rounded; button.target = self; button.action = action }
+        for item in [cleanPopup, cleanButton, blackButton] { careButtons.addArrangedSubview(item) }
+        care.addArrangedSubview(careButtons)
+        text("Limpiar marcas: una barra blanca recorre toda la tele durante el tiempo elegido, como hacía su menú, para borrar una marca que se ha quedado. Poner la tele en negro es lo más parecido a apagarla, ya que no tiene botón: vuelve con el mismo botón o desde el icono de arriba.", in: care)
+        engine.onCareChanged = { [weak self] in self?.refresh(nil) }
         engine.onStopped = { [weak self] reason in self?.refresh(reason) }
         engine.onUserStopped = { display in CorrectionStore.setAutoStart(false, for: display) }
         // The size of a corrected monitor is kept like the Mac's own screen.
@@ -1076,6 +1359,7 @@ final class CorrectionPage: NSObject {
     }
     // The monitor's real resolutions; a scaled one in use is shown as such.
     private func showSignals() {
+        defer { showOverride() }
         signalPopup.removeAllItems(); signalSizes = []
         guard let id = selected else { signalPopup.addItem(withTitle: "—"); signalPopup.isEnabled = false; return }
         signalSizes = CorrectionDisplays.signals(id)
@@ -1102,16 +1386,122 @@ final class CorrectionPage: NSObject {
         guard let id = menuMonitor else { return }
         applySignal(id, width: width, height: height)
     }
-    private func applySignal(_ id: CGDirectDisplayID, width: Int, height: Int) {
-        if let current = CGDisplayCopyDisplayMode(id), current.width == width, current.height == height { return }
-        let s = (width: width, height: height)
-        CorrectionStore.setSignal(id, width: s.width, height: s.height)
-        refresh("Señal cambiada a \(s.width) × \(s.height). La TV tarda un par de segundos en volver a mostrar la imagen.")
+    // `geometry`: the size and place to use with the new signal (otherwise the
+    // one it had last time); `from`: the signal it had, when macOS already changed it.
+    private func applySignal(_ id: CGDirectDisplayID, width: Int, height: Int, geometry: CorrectionSettings.Geometry? = nil, from: (width: Int, height: Int)? = nil) {
+        let old = from ?? CGDisplayCopyDisplayMode(id).map { (width: $0.width, height: $0.height) }
+        let same = old.map { $0.width == width && $0.height == height } ?? false
+        if same, geometry == nil { return }
+        // The picture's size and place belong to each signal: keep the old one's, bring back the new one's.
+        if let old = old, !same { CorrectionStore.saveGeometry(settings, monitor: id, width: old.width, height: old.height) }
+        let next = geometry ?? CorrectionStore.geometry(monitor: id, width: width, height: height)
+        CorrectionStore.setSignal(id, width: width, height: height)
+        refresh("Señal cambiada a \(width) × \(height). La TV tarda un par de segundos en volver a mostrar la imagen.")
         CorrectionEngine.onRunLoop(after: 2.5) { [weak self] in
             guard let self = self else { return }
             self.reload()
+            if let next = next, self.settings.geometry != next { self.settings.geometry = next; self.showSettings(); self.changed(guide: false) }
             if self.engine.active { self.engine.showGuide(seconds: 10) }
         }
+    }
+    // «Resolución propia»: only for a monitor with a known display file.
+    private func showOverride() {
+        guard let id = selected, let entry = DisplayOverride.entry(for: id) else { overrideRow.isHidden = true; return }
+        overrideRow.isHidden = false
+        let native = entry.native.first { n in signalSizes.contains { $0.width == n.width && $0.height == n.height } }
+        if !entry.installed {
+            overrideButton.title = "Instalar…"
+            overrideLabel.stringValue = "Sin instalar: la tele recibe señales que no son la suya (\(entry.native[0].width) × \(entry.native[0].height))."
+        } else {
+            overrideButton.title = "Quitar…"
+            overrideLabel.stringValue = native.map { "Instalada: elige \($0.width) × \($0.height) en «Señal al monitor»." } ?? "Instalada, pero macOS aún no la ha leído: desenchufa y vuelve a enchufar el cable de la tele."
+        }
+    }
+    @objc private func overrideAction() {
+        guard let id = selected, let entry = DisplayOverride.entry(for: id) else { return }
+        let alert = NSAlert()
+        if entry.installed {
+            alert.messageText = "¿Quitar la resolución propia de la \(entry.name)?"
+            alert.informativeText = "La tele vuelve a recibir solo las señales de antes (1920 × 1080, 1280 × 720 y 720 × 480). macOS te pedirá la contraseña de este Mac y la tele se apagará unos segundos."
+            alert.addButton(withTitle: "Quitar"); alert.addButton(withTitle: "Cancelar")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            if let error = entry.remove() { if !error.isEmpty { refresh("No se pudo quitar el archivo: \(error).") }; return }
+        } else {
+            alert.messageText = "Instalar la resolución propia de la \(entry.name)"
+            alert.informativeText = "Así la tele recibe su resolución de verdad (\(entry.native[0].width) × \(entry.native[0].height)): más nítida y sin la imagen corrida. macOS te pedirá la contraseña de este Mac; después la tele se apaga unos segundos mientras el Mac la vuelve a detectar. Se quita cuando quieras con este mismo botón."
+            alert.addButton(withTitle: "Instalar"); alert.addButton(withTitle: "Cancelar")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            if let error = entry.install() { if !error.isEmpty { refresh("No se pudo instalar el archivo: \(error).") }; return }
+        }
+        detectAgain(id, entry, installed: entry.installed)
+    }
+    // After the file changed, the graphics card looks at the TV again (as when
+    // its cable is plugged in) and macOS reads the file.
+    private func detectAgain(_ id: CGDirectDisplayID, _ entry: DisplayOverride, installed: Bool) {
+        refresh(installed ? "Archivo instalado. El Mac vuelve a detectar la tele…" : "Archivo quitado. El Mac vuelve a detectar la tele…")
+        let back = CGDisplayCopyDisplayMode(id).map { (width: $0.width, height: $0.height) }
+        // Where the TV is now (its number may change when it comes back).
+        func monitor() -> CGDirectDisplayID? { CorrectionDisplays.candidates().first { DisplayOverride.entry(for: $0) != nil } }
+        func nativeOffered() -> (width: Int, height: Int)? {
+            guard let m = monitor() else { return nil }
+            let list = CorrectionDisplays.signals(m)
+            return entry.native.first { n in list.contains { $0.width == n.width && $0.height == n.height } }
+        }
+        let probed = DisplayOverride.detectAgain(id)
+        CorrectionEngine.waitAsync(seconds: 15, until: { monitor() != nil && (nativeOffered() != nil) == installed }) { [weak self] done in
+            CorrectionEngine.onRunLoop(after: 1) {
+                guard let self = self else { return }
+                self.reload()
+                guard let m = monitor() else { self.refresh("La tele no ha vuelto todavía. Si sigue sin imagen, desenchufa y vuelve a enchufar su cable."); return }
+                guard installed else {
+                    // Back to a signal that exists without the file.
+                    let list = CorrectionDisplays.signals(m)
+                    if let current = CGDisplayCopyDisplayMode(m), !list.contains(where: { $0.width == current.width && $0.height == current.height }) || entry.native.contains(where: { $0.width == current.width && $0.height == current.height }),
+                       let fallback = list.first(where: { $0.width == 1280 && $0.height == 720 }) ?? list.first {
+                        self.applySignal(m, width: fallback.width, height: fallback.height)
+                    }
+                    self.refresh(done ? "Archivo quitado: la tele vuelve a recibir las señales de antes." : "Archivo quitado. Para que macOS lo note del todo, desenchufa y vuelve a enchufar el cable de la tele.")
+                    return
+                }
+                guard done, let native = nativeOffered() else {
+                    self.refresh("Archivo instalado, pero macOS aún no lo ha leído\(probed ? "" : " (no se pudo volver a detectar la tele)"): desenchufa y vuelve a enchufar el cable de la tele, o reinicia el Mac, y elige \(entry.native[0].width) × \(entry.native[0].height) en «Señal al monitor».")
+                    return
+                }
+                self.offerNative(m, entry, native, back: back)
+            }
+        }
+    }
+    private func offerNative(_ id: CGDirectDisplayID, _ entry: DisplayOverride, _ native: (width: Int, height: Int), back: (width: Int, height: Int)?) {
+        let alert = NSAlert()
+        alert.messageText = "La tele ya ofrece su resolución propia"
+        alert.informativeText = "¿Probar ahora \(native.width) × \(native.height)? La imagen se pone entera, sin márgenes, con un escritorio de \(entry.desktop.width) × \(entry.desktop.height) (16:9) que ocupa toda la tele. Si no se ve bien, vuelve sola a la señal de ahora en 20 segundos."
+        alert.addButton(withTitle: "Probar"); alert.addButton(withTitle: "Ahora no")
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            if let back = back { applySignal(id, width: back.width, height: back.height) }
+            return
+        }
+        let geometry = CorrectionStore.geometry(monitor: id, width: native.width, height: native.height) ?? CorrectionSettings.fullGeometry(desktopWidth: entry.desktop.width, desktopHeight: entry.desktop.height)
+        applySignal(id, width: native.width, height: native.height, geometry: geometry, from: back)
+        CorrectionEngine.onRunLoop(after: 6) { [weak self] in self?.confirmSignal(id, back: back) }
+    }
+    // Like macOS with a new resolution: back by itself unless the user keeps it.
+    private func confirmSignal(_ id: CGDirectDisplayID, back: (width: Int, height: Int)?) {
+        let alert = NSAlert()
+        alert.messageText = "¿Se ve bien la tele?"
+        alert.informativeText = back.map { "Si no ves la imagen entera y nítida, pulsa «Volver». Si no pulsas nada, vuelve sola a \($0.width) × \($0.height) en 20 segundos." } ?? "Si no ves la imagen entera y nítida, pulsa «Volver»."
+        alert.addButton(withTitle: "Se ve bien"); alert.addButton(withTitle: "Volver")
+        let timer = Timer(timeInterval: 20, repeats: false) { _ in NSApp.abortModal() }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        let answer = alert.runModal(); timer.invalidate()
+        if answer == .alertFirstButtonReturn { refresh("Resolución propia puesta. Si hace falta, ajusta los márgenes: se guardan para esta señal."); return }
+        if let back = back { applySignal(id, width: back.width, height: back.height); refresh("Vuelta a \(back.width) × \(back.height). Puedes probar otra vez en «Señal al monitor».") }
+    }
+    // For the menu bar icon (and the iPhone): the plasma's black and cleaning.
+    func menuToggleBlack() { guard engine.active else { return }; engine.setBlack(engine.black == nil); refresh(nil) }
+    func menuToggleCleaning(minutes: Int = 15) {
+        guard engine.active else { return }
+        if engine.cleaningUntil != nil { engine.stopCleaning() } else { engine.startCleaning(minutes: minutes) }
+        refresh(nil)
     }
     @objc private func chooseDesktop() {
         let (w, h) = CorrectionSettings.desktopSizes[max(0, desktopPopup.indexOfSelectedItem)]
@@ -1229,6 +1619,23 @@ final class CorrectionPage: NSObject {
     @objc private func centerAndFit() { settings.centerAndFit(); showSettings(); changed() }
     @objc private func resetMargins() { settings.left = 0; settings.right = 0; settings.top = 0; settings.bottom = 0; showSettings(); changed() }
     @objc private func resetPicture() { settings.picture = .init(); showSettings(); changed(guide: false) }
+    @objc private func toggleOrbit() { settings.orbit = orbitCheck.state == .on; changed(guide: false) }
+    @objc private func chooseIdle() { settings.idleBlack = PlasmaCare.idleChoices[max(0, idlePopup.indexOfSelectedItem)].1; changed(guide: false) }
+    @objc private func chooseBands() { let grey = PlasmaCare.bandChoices[max(0, bandsPopup.indexOfSelectedItem)].1; settings.bands = grey == 0 ? nil : grey; changed(guide: false) }
+    @objc private func toggleCleaning() { menuToggleCleaning(minutes: PlasmaCare.cleanChoices[max(0, cleanPopup.indexOfSelectedItem)]) }
+    @objc private func toggleBlack() { menuToggleBlack() }
+    // The plasma controls as they are now (a known plasma has them on by default).
+    private func showCare() {
+        let plasma = selected.map { PlasmaCare.isPlasma($0) } ?? false
+        orbitCheck.state = settings.orbitOn(plasma: plasma) ? .on : .off
+        let minutes = settings.idleMinutes(plasma: plasma)
+        idlePopup.selectItem(at: PlasmaCare.idleChoices.firstIndex(where: { $0.1 == minutes }) ?? 0)
+        let grey = settings.bandGrey
+        bandsPopup.selectItem(at: PlasmaCare.bandChoices.indices.min(by: { abs(PlasmaCare.bandChoices[$0].1 - grey) < abs(PlasmaCare.bandChoices[$1].1 - grey) }) ?? 0)
+        cleanButton.title = engine.cleaningUntil == nil ? "Limpiar marcas" : "Parar la limpieza"
+        blackButton.title = engine.black == nil ? "Poner la tele en negro" : "Encender la imagen"
+        cleanButton.isEnabled = engine.active; blackButton.isEnabled = engine.active; cleanPopup.isEnabled = engine.active && engine.cleaningUntil == nil
+    }
     @objc private func choosePreset() {
         let index = presetPopup.indexOfSelectedItem
         guard CorrectionSettings.picturePresets.indices.contains(index) else { showSettings(); return }
@@ -1341,7 +1748,11 @@ final class CorrectionPage: NSObject {
         if engine.active {
             lines.append("Activo. Mueve el ratón hacia el monitor para usar ese escritorio.")
             if !engine.note.isEmpty { lines.append(engine.note) }
+            if let until = engine.cleaningUntil { lines.append("Limpiando marcas: quedan \(max(1, Int((until.timeIntervalSinceNow / 60).rounded(.up)))) min.") }
+            else if engine.black == .byHand { lines.append("Tele en negro (puesta a mano): pulsa «Encender la imagen» para volver.") }
+            else if engine.black == .still { lines.append("Tele en negro porque la imagen no cambiaba: toca el ratón y vuelve.") }
         }
+        showCare()
         statusLabel.stringValue = lines.joined(separator: "\n")
     }
 
