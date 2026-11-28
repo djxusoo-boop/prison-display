@@ -1,3 +1,10 @@
+## 0.4.39 · Corregir monitor sin parpadeos y con la señal a elegir
+
+- Cambiar el Escritorio ya no hace parpadear las pantallas: el escritorio virtual se crea una sola vez con todos sus tamaños y cambiar de tamaño es un cambio de resolución de esa pantalla, sin quitarla ni ponerla. Antes se borraba y se creaba otra, y macOS reorganizaba todas las pantallas durante unos segundos. Comprobado en el iMac: ninguna pantalla real cambia de señal (solo llegan 3 avisos ligeros en vez de 9 con pantallas quitadas y añadidas).
+- Nuevo «Señal al monitor»: la resolución que el monitor recibe de verdad por el cable, a elegir desde Corregir monitor. En los Mac Intel macOS mezcla en su lista tamaños que la tarjeta gráfica escala dentro de otra señal (por el adaptador HDMI del iMac todo menos 1920 × 1080, 1280 × 720 y 720 × 480 llega a la TV como 1920 × 1080); esos no salen, porque a la TV le llega lo mismo. Si una TV coloca mal una señal (la corre o la corta), se puede probar otra.
+- Marco de ajuste: al mover Escala, Anchura, Mover o Márgenes, el monitor enseña unos segundos un marco naranja alrededor de la imagen y un círculo en el centro, para ver dónde corta la TV y si la imagen se ve aplastada.
+- Los márgenes izquierdo y derecho llegan hasta 600 px (antes 400), para TV que recortan mucho por un lado.
+
 ## 0.4.38 · Corregir monitor funciona en el iMac
 
 - Arreglo (iMac, macOS 12): la tele se quedaba en negro y parpadeaba. En ese macOS la captura moderna (ScreenCaptureKit) arranca sin error pero no entrega ninguna imagen; ahora el iMac usa la captura clásica (CGDisplayStream), comprobada en el propio iMac. En cualquier otro Mac, si la captura moderna no da nada en 3 segundos, se cambia sola a la clásica.

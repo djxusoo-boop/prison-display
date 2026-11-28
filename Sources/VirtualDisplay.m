@@ -46,6 +46,12 @@ static void ADRetireHelper(NSTask *task, NSPipe *input) {
     if (task.running) kill(task.processIdentifier, SIGKILL);
     ADWaitForExit(task, 1.0);
 }
+// Every size of «Corregir monitor» (CorrectionSettings.desktopSizes, same
+// order). The corrected desktop offers all of them, so changing its size is an
+// ordinary mode change: no display is removed or added and no screen goes dark.
+static const NSUInteger ADCorrectionSizes[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2048, 1152}, {2560, 1440}, {3200, 1800}, {3840, 2160},
+                                                  {1440, 900}, {1680, 1050}, {1920, 1200}, {2560, 1600}};
+static const NSUInteger ADCorrectionSizeCount = sizeof(ADCorrectionSizes) / sizeof(ADCorrectionSizes[0]);
 static unsigned int ADLocalProfile(NSUInteger width, NSUInteger height) {
     if (width == 2560 && height == 1440) return 1;
     if (width == 3200 && height == 1800) return 2;
@@ -111,8 +117,21 @@ static NSString *ADLayoutKey(NSUInteger slot) {
         // The local HDMI virtual monitor keeps a separate product identity per
         // desktop size so a remembered mode of another size is never reused.
         if (self.screenSlot == 2) d.productID = 0x5200u | ADLocalProfile(width, height);
-        // Slot three: the desktop drawn by the corrected-monitor compositor.
-        if (self.screenSlot == 3) d.productID = 0x5300u | ADLocalProfile(width, height);
+        // Slot three: the desktop drawn by the corrected-monitor compositor. One
+        // identity for all its sizes (they are modes of the same display).
+        BOOL allSizes = NO;
+        if (self.screenSlot == 3) {
+            for (NSUInteger i = 0; i < ADCorrectionSizeCount; ++i) if (ADCorrectionSizes[i][0] == width && ADCorrectionSizes[i][1] == height) allSizes = YES;
+        }
+        if (self.screenSlot == 3) d.productID = allSizes ? 0x5310u : 0x5300u | ADLocalProfile(width, height);
+        if (allSizes) {
+            serial = 0x53100001u;
+            NSUInteger maxWidth = 0, maxHeight = 0;
+            for (NSUInteger i = 0; i < ADCorrectionSizeCount; ++i) { maxWidth = MAX(maxWidth, ADCorrectionSizes[i][0]); maxHeight = MAX(maxHeight, ADCorrectionSizes[i][1]); }
+            d.maxPixelsWide = (unsigned int)maxWidth; d.maxPixelsHigh = (unsigned int)maxHeight;
+            // A fixed 22" 16:9 panel: the same physical size whatever the mode.
+            d.sizeInMillimeters = CGSizeMake(487.7, 274.3);
+        }
         d.serialNum = serial;
         if ([d respondsToSelector:@selector(setSerialNumber:)]) d.serialNumber = serial;
         d.redPrimary = CGPointMake(0.64, 0.33); d.greenPrimary = CGPointMake(0.30, 0.60);
@@ -124,7 +143,14 @@ static NSString *ADLayoutKey(NSUInteger slot) {
         // hidden 2× backing store. macOS still lists smaller default modes, so
         // the helper selects this exact one once the display is online.
         s.hiDPI = 0;
-        s.modes = @[[[modeClass alloc] initWithWidth:width height:height refreshRate:60.0]];
+        NSMutableArray *modes = [NSMutableArray arrayWithObject:[[modeClass alloc] initWithWidth:width height:height refreshRate:60.0]];
+        if (allSizes) {
+            for (NSUInteger i = 0; i < ADCorrectionSizeCount; ++i) {
+                if (ADCorrectionSizes[i][0] == width && ADCorrectionSizes[i][1] == height) continue;
+                [modes addObject:[[modeClass alloc] initWithWidth:ADCorrectionSizes[i][0] height:ADCorrectionSizes[i][1] refreshRate:60.0]];
+            }
+        }
+        s.modes = modes;
         if (!_screen || ![_screen applySettings:s]) {
             _screen = nil; if (error) *error = @"macOS rechazó la pantalla virtual."; return NO;
         }

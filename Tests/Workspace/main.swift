@@ -218,7 +218,7 @@ for role in [ScreenRole.receive, .send, .receive] {
 }
 }
 // Each tool opens its own page from the sidebar and screens remain one click away.
-for (button, name) in [(controller.mapButton, "map"), (controller.hdmiButton, "hdmi"), (controller.pcButton, "pc")] where !button.isHidden {
+for (button, name) in [(controller.mapButton, "map"), (controller.hdmiButton, "hdmi"), (controller.pcButton, "pc"), (controller.correctionButton, "correction")] where !button.isHidden {
     controller.chooseTool(button)
     let visible = controller.container.subviews.filter { !$0.isHidden }
     check(visible.count == 1 && button.selected && !controller.sendButton.selected, "tool \(name) shows only its own page")

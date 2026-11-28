@@ -115,5 +115,19 @@ if let mode = CGDisplayCopyDisplayMode(screen) {
     check(CorrectionStore.defaults.array(forKey: modeKey) as? [Int] == [mode.width, mode.height], "con las pantallas quietas guarda la resolución elegida")
     check(CorrectionStore.defaults.array(forKey: "PrisonDisplay.correction.builtinMode") == nil, "no guarda la pantalla del Mac desde aquí")
 } else { check(false, "hay una pantalla para probar") }
+// «Señal al monitor»: the chosen resolution is kept, like one chosen in macOS.
+CorrectionStore.defaults.removeObject(forKey: modeKey)
+CorrectionStore.setSignal(screen, width: 1280, height: 720)
+check(CorrectionStore.defaults.array(forKey: modeKey) as? [Int] == [1280, 720], "la señal elegida se guarda para ponerla al arrancar")
+check(CorrectionStore.defaults.double(forKey: CorrectionStore.key(screen) + ".updated") > 0, "elegir la señal cuenta como un cambio de los ajustes")
+check(CorrectionStore.shares().compactMap { try? CorrectionShare(data: $0) }.allSatisfy { $0.mode == nil }, "la señal elegida tampoco viaja a los otros Mac")
+// The corrected desktop offers every size of the menu as a mode of one display
+// (changing size without removing it): both lists must be the same.
+if let source = try? String(contentsOfFile: "Sources/VirtualDisplay.m", encoding: .utf8),
+   let start = source.range(of: "ADCorrectionSizes[][2] = {"), let end = source.range(of: "};", range: start.upperBound..<source.endIndex) {
+    let numbers = source[start.upperBound..<end.lowerBound].split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+    let pairs = stride(from: 0, to: numbers.count - 1, by: 2).map { [numbers[$0], numbers[$0 + 1]] }
+    check(pairs == CorrectionSettings.desktopSizes.map { [$0.0, $0.1] }, "el escritorio virtual ofrece exactamente los tamaños del menú Escritorio (\(pairs.count))")
+} else { check(false, "se lee la lista de tamaños del escritorio virtual") }
 UserDefaults().removePersistentDomain(forName: suite)
 print("RESULT \(checks) checks \(failures) failures"); exit(failures == 0 ? 0 : 1)

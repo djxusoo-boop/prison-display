@@ -2,6 +2,7 @@
 import AppKit
 import Carbon.HIToolbox
 import CoreMedia
+import IOKit
 import QuartzCore
 import ScreenCaptureKit
 
@@ -121,6 +122,12 @@ enum CorrectionStore {
     }
     // A size the user picked in macOS for a corrected monitor: the other Macs get it.
     static func modeChangedByUser(_ monitor: CGDirectDisplayID) { touched(key(monitor)) }
+    // The resolution chosen in «Señal al monitor»: kept and put back like one
+    // chosen in macOS, then applied.
+    static func setSignal(_ monitor: CGDirectDisplayID, width: Int, height: Int) {
+        defaults.set([width, height], forKey: key(monitor) + ".mode"); touched(key(monitor))
+        CorrectionDisplays.setMode(monitor, width: width, height: height)
+    }
     static func save(_ settings: CorrectionSettings, for display: CGDirectDisplayID) {
         guard let data = try? JSONEncoder().encode(settings), defaults.data(forKey: key(display)) != data else { return }
         defaults.set(data, forKey: key(display)); touched(key(display))
@@ -217,6 +224,40 @@ enum CorrectionDisplays {
         CGCompleteDisplayConfiguration(config, .forSession)
     }
     static func setMode(_ id: CGDirectDisplayID, width: Int, height: Int) { ModeKeeper.setMode(id, width: width, height: height) }
+    // The resolutions the monitor really receives through its cable, largest
+    // first. On Intel Macs macOS also lists sizes that the graphics card draws
+    // scaled inside another signal (1600 × 900 inside 1920 × 1080 on the iMac's
+    // TV): the monitor gets exactly the same signal, so they are left out.
+    static func signals(_ display: CGDirectDisplayID) -> [(width: Int, height: Int)] {
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        let modes = ((CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode]) ?? []).filter { $0.isUsableForDesktopGUI() && $0.pixelWidth == $0.width && $0.pixelHeight == $0.height }
+        let scaled = scaledModes(display)
+        var seen = Set<[Int]>(), result: [(width: Int, height: Int)] = []
+        for mode in modes where !scaled.contains(UInt32(bitPattern: mode.ioDisplayModeID)) && seen.insert([mode.width, mode.height]).inserted {
+            result.append((mode.width, mode.height))
+        }
+        return result.sorted { ($0.width * $0.height, $0.width) > ($1.width * $1.height, $1.width) }
+    }
+    // Intel Macs: the mode numbers the framebuffer draws scaled into another
+    // signal (its detailed timing has a scaled size). Empty elsewhere.
+    static func scaledModes(_ display: CGDirectDisplayID) -> Set<UInt32> {
+        typealias Port = @convention(c) (CGDirectDisplayID) -> io_service_t
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGDisplayIOServicePort") else { return [] }
+        let service = unsafeBitCast(symbol, to: Port.self)(display)
+        guard service != 0, let value = IORegistryEntryCreateCFProperty(service, "IOFBDetailedTimings" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue(),
+              let timings = value as? [Data] else { return [] }
+        var result = Set<UInt32>()
+        for timing in timings where timing.count >= 32 {
+            func word(_ offset: Int) -> UInt32 {
+                let b = [UInt8](timing[timing.startIndex + offset ..< timing.startIndex + offset + 4])
+                return UInt32(b[0]) | UInt32(b[1]) << 8 | UInt32(b[2]) << 16 | UInt32(b[3]) << 24
+            }
+            // IODetailedTimingInformationV2: mode number, then horizontalScaled
+            // and verticalScaled at bytes 24 and 28 (zero for a real signal).
+            if word(24) != 0 || word(28) != 0 { result.insert(word(0)) }
+        }
+        return result
+    }
     // External physical monitors that can be corrected.
     static func candidates() -> [CGDirectDisplayID] {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16); var count: UInt32 = 0
@@ -360,8 +401,11 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func update(_ next: CorrectionSettings) {
+        // A desktop size change is under way: apply the newest settings after it.
+        if switching { queued = next; return }
         guard next != settings else { return }
         let sizeChanged = next.desktopWidth != settings.desktopWidth || next.desktopHeight != settings.desktopHeight
+        if sizeChanged, active, switchDesktop(to: next) { return }
         settings = next
         if sizeChanged, active {
             // A new desktop size needs a new virtual display: remove the old one
@@ -379,6 +423,86 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             return
         }
         applyLayout()
+    }
+    // The corrected desktop offers every size as a mode of the same display:
+    // change its mode, and move the monitor to its new edge, in one step. No
+    // display is removed or added, so no screen goes dark (the old way recreated
+    // the virtual display and every screen of the Mac flashed for seconds).
+    // False when that display cannot (one created by an older version).
+    private(set) var switching = false
+    private var queued: CorrectionSettings?
+    private(set) var desktopSwitches = 0
+    private func switchDesktop(to next: CorrectionSettings) -> Bool {
+        guard let origin = physicalOrigin else { return false }
+        let id = virtualID, w = next.desktopWidth, h = next.desktopHeight
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        let modes = (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode]) ?? []
+        guard let mode = modes.first(where: { $0.width == w && $0.height == h && $0.pixelWidth == w && $0.pixelHeight == h }) else { return false }
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success else { return false }
+        guard CGConfigureDisplayWithDisplayMode(config, id, mode, nil) == .success else { CGCancelDisplayConfiguration(config); return false }
+        CGConfigureDisplayOrigin(config, id, Int32(origin.x), Int32(origin.y))
+        CGConfigureDisplayOrigin(config, physical, Int32(origin.x) + Int32(w), Int32(origin.y))
+        guard CGCompleteDisplayConfiguration(config, .forSession) == .success else { return false }
+        settings = next; switching = true; desktopSwitches += 1
+        // Without blocking: macOS reports the new size through this same thread.
+        Self.waitAsync(seconds: 5, until: { Int(CGDisplayPixelsWide(id)) == w && Int(CGDisplayPixelsHigh(id)) == h }) { [weak self] done in Self.onRunLoop {
+            guard let self = self, self.active, self.virtualID == id else { return }
+            self.switching = false
+            if !done { NSLog("PRISON corrección: el escritorio no cambió a %d × %d (está en %d × %d)", w, h, Int(CGDisplayPixelsWide(id)), Int(CGDisplayPixelsHigh(id))) }
+            self.keepArrangement(); self.reassertWindow(); self.restartCapture(); self.checkArrangementSoon()
+            self.onRestarted?()
+            if let queued = self.queued { self.queued = nil; self.update(queued) }
+        } }
+        return true
+    }
+    // A new size of the captured desktop: capture it again from the start.
+    private func restartCapture() {
+        if legacy != nil { startLegacyCapture(size: imageRect.size); return }
+        if let stream = stream { self.stream = nil; stream.stopCapture { _ in } }
+        startCapture()
+    }
+
+    // An orange frame around the picture and a circle in its middle, drawn on
+    // the monitor for a few seconds after each adjustment: where the TV cuts
+    // the picture shows at once, and the circle shows if it looks squashed.
+    private let guideLayer = CAShapeLayer()
+    private var guideHide: DispatchWorkItem?
+    private(set) var guideVisible = false
+    func showGuide(seconds: Double = 6) {
+        guard window != nil else { return }
+        guideVisible = true; drawGuide()
+        guideHide?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.hideGuide() }
+        guideHide = work; DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+    func hideGuide() {
+        guideHide?.cancel(); guideHide = nil
+        guideVisible = false; guideLayer.isHidden = true
+    }
+    private func drawGuide() {
+        guard guideVisible, let view = window?.contentView, let layer = view.layer else { guideLayer.isHidden = true; return }
+        if guideLayer.superlayer !== layer { layer.addSublayer(guideLayer) }
+        let picture = imageLayer.frame
+        guard picture.width > 8, picture.height > 8 else { guideLayer.isHidden = true; return }
+        let line: CGFloat = 4
+        let path = CGMutablePath()
+        path.addRect(picture.insetBy(dx: line / 2, dy: line / 2))
+        // A circle of the desktop, drawn as the picture draws it (squeezed the same way).
+        let radius = CGFloat(settings.desktopHeight) * 0.3
+        let rx = radius * picture.width / CGFloat(max(1, settings.desktopWidth)), ry = radius * picture.height / CGFloat(max(1, settings.desktopHeight))
+        path.addEllipse(in: CGRect(x: picture.midX - rx, y: picture.midY - ry, width: rx * 2, height: ry * 2))
+        path.move(to: CGPoint(x: picture.midX - 12, y: picture.midY)); path.addLine(to: CGPoint(x: picture.midX + 12, y: picture.midY))
+        path.move(to: CGPoint(x: picture.midX, y: picture.midY - 12)); path.addLine(to: CGPoint(x: picture.midX, y: picture.midY + 12))
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        guideLayer.frame = view.bounds
+        guideLayer.path = path
+        guideLayer.fillColor = nil
+        guideLayer.strokeColor = NSColor(calibratedRed: 1, green: 0.55, blue: 0, alpha: 1).cgColor
+        guideLayer.lineWidth = line
+        guideLayer.contentsScale = window?.backingScaleFactor ?? 1
+        guideLayer.isHidden = false
+        CATransaction.commit()
     }
 
     // The map moved the corrected desktop: the monitor (only its canvas) goes with it,
@@ -400,6 +524,8 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         stopLegacy()
         fallback?.cancel(); fallback = nil
         resize?.cancel(); resize = nil
+        switching = false; queued = nil
+        hideGuide(); guideLayer.removeFromSuperlayer()
         window?.orderOut(nil); window = nil
         imageLayer.contents = nil; shownPixel = nil
         virtual = nil
@@ -533,6 +659,7 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         imageLayer.frame = CGRect(x: rect.minX / scale, y: (frame.height * scale - rect.maxY) / scale, width: rect.width / scale, height: rect.height / scale)
         imageLayer.contentsScale = scale
         CATransaction.commit()
+        if guideVisible { drawGuide() }
         // Capture at the drawn size: one GPU scale, sharp text. Collapse slider movement.
         resize?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.resizeCapture(to: rect.size) }
@@ -739,6 +866,8 @@ final class CorrectionPage: NSObject {
     let engine = CorrectionEngine()
     private let root = PrisonStack()
     private let monitorPopup = NSPopUpButton()
+    private let signalPopup = NSPopUpButton()
+    private var signalSizes: [(width: Int, height: Int)] = []
     private let desktopPopup = NSPopUpButton()
     private let aspectPopup = NSPopUpButton()
     private let startButton = NSButton(title: "Empezar corrección", target: nil, action: nil)
@@ -763,9 +892,12 @@ final class CorrectionPage: NSObject {
         NSLayoutConstraint.activate([document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor), root.centerXAnchor.constraint(equalTo: document.centerXAnchor), root.topAnchor.constraint(equalTo: document.topAnchor), root.bottomAnchor.constraint(equalTo: document.bottomAnchor), root.widthAnchor.constraint(lessThanOrEqualTo: document.widthAnchor), root.widthAnchor.constraint(lessThanOrEqualToConstant: 920), fill])
 
         let first = card("1 · MONITOR Y ESCRITORIO")
-        text("El monitor sigue recibiendo su propia resolución. Dentro se dibuja el escritorio del Mac con su proporción, con bordes negros donde sobre. La pantalla del Mac no cambia: desde aquí puedes detenerlo siempre, o con ⌃⌥⌘D.", in: first)
+        text("Dentro de la señal que recibe el monitor se dibuja el escritorio del Mac con su proporción, con bordes negros donde sobre. La pantalla del Mac no cambia: desde aquí puedes detenerlo siempre, o con ⌃⌥⌘D.", in: first)
         monitorPopup.target = self; monitorPopup.action = #selector(chooseMonitor)
         row("Monitor", monitorPopup, in: first)
+        signalPopup.target = self; signalPopup.action = #selector(chooseSignal)
+        row("Señal al monitor", signalPopup, in: first)
+        text("Solo salen las resoluciones que el cable manda de verdad. Si la TV corre o corta la imagen, prueba otra: cada TV coloca bien unas y mal otras. Al cambiarla, la TV se queda a oscuras un par de segundos.", in: first)
         for (w, h) in CorrectionSettings.desktopSizes {
             let ratio = w * 9 == h * 16 ? "16:9" : "16:10"
             desktopPopup.addItem(withTitle: "\(w) × \(h) · \(ratio)")
@@ -785,13 +917,14 @@ final class CorrectionPage: NSObject {
         first.addArrangedSubview(statusLabel); statusLabel.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true
 
         let size = card("2 · TAMAÑO Y POSICIÓN")
+        text("Al mover estos ajustes, el monitor enseña unos segundos un marco naranja alrededor de la imagen y un círculo en el centro: ajusta hasta ver el marco entero, pegado a los bordes de la TV, y el círculo redondo.", in: size)
         slider("scale", "Escala", 30, 150, unit: " %", in: size)
         slider("width", "Anchura (solo ancho)", CorrectionSettings.widthRange.lowerBound, CorrectionSettings.widthRange.upperBound, unit: " %", in: size)
         slider("offsetX", "Mover horizontal", -640, 640, unit: " px", in: size)
         slider("offsetY", "Mover vertical", -512, 512, unit: " px", in: size)
         let margins = card("3 · MÁRGENES (para la parte que la TV recorta)")
-        slider("left", "Izquierdo", 0, 400, unit: " px", in: margins)
-        slider("right", "Derecho", 0, 400, unit: " px", in: margins)
+        slider("left", "Izquierdo", 0, 600, unit: " px", in: margins)
+        slider("right", "Derecho", 0, 600, unit: " px", in: margins)
         slider("top", "Superior", 0, 400, unit: " px", in: margins)
         slider("bottom", "Inferior", 0, 400, unit: " px", in: margins)
         engine.onStopped = { [weak self] reason in self?.refresh(reason) }
@@ -838,7 +971,31 @@ final class CorrectionPage: NSObject {
     private var selected: CGDirectDisplayID? { monitors.indices.contains(monitorPopup.indexOfSelectedItem) ? monitors[monitorPopup.indexOfSelectedItem] : nil }
     @objc private func chooseMonitor() {
         if let id = selected, !(engine.active && engine.physical != id) { settings = engine.active ? engine.settings : CorrectionStore.load(id) }
-        showSettings(); refresh(nil)
+        showSignals(); showSettings(); refresh(nil)
+    }
+    // The monitor's real resolutions; a scaled one in use is shown as such.
+    private func showSignals() {
+        signalPopup.removeAllItems(); signalSizes = []
+        guard let id = selected else { signalPopup.addItem(withTitle: "—"); signalPopup.isEnabled = false; return }
+        signalSizes = CorrectionDisplays.signals(id)
+        for s in signalSizes { signalPopup.addItem(withTitle: "\(s.width) × \(s.height)") }
+        if let current = CGDisplayCopyDisplayMode(id) {
+            if let index = signalSizes.firstIndex(where: { $0.width == current.width && $0.height == current.height }) { signalPopup.selectItem(at: index) }
+            else { signalPopup.addItem(withTitle: "\(current.width) × \(current.height) · escalada dentro de otra señal"); signalPopup.selectItem(at: signalPopup.numberOfItems - 1) }
+        }
+        signalPopup.isEnabled = !signalSizes.isEmpty
+    }
+    @objc private func chooseSignal() {
+        guard let id = selected, signalSizes.indices.contains(signalPopup.indexOfSelectedItem) else { showSignals(); return }
+        let s = signalSizes[signalPopup.indexOfSelectedItem]
+        if let current = CGDisplayCopyDisplayMode(id), current.width == s.width, current.height == s.height { return }
+        CorrectionStore.setSignal(id, width: s.width, height: s.height)
+        refresh("Señal cambiada a \(s.width) × \(s.height). La TV tarda un par de segundos en volver a mostrar la imagen.")
+        CorrectionEngine.onRunLoop(after: 2.5) { [weak self] in
+            guard let self = self else { return }
+            self.reload()
+            if self.engine.active { self.engine.showGuide(seconds: 10) }
+        }
     }
     @objc private func chooseDesktop() {
         let (w, h) = CorrectionSettings.desktopSizes[max(0, desktopPopup.indexOfSelectedItem)]
@@ -872,7 +1029,7 @@ final class CorrectionPage: NSObject {
     @objc private func screensChanged() {
         // Wait for macOS to settle (a monitor appears in steps), then check once.
         autoPending?.invalidate()
-        let timer = Timer(timeInterval: 2.5, repeats: false) { [weak self] _ in self?.autoStartIfNeeded() }
+        let timer = Timer(timeInterval: 2.5, repeats: false) { [weak self] _ in self?.autoStartIfNeeded(); self?.showSignals() }
         autoPending = timer; RunLoop.main.add(timer, forMode: .common)
     }
     // Automatic starts in the last two minutes: if it keeps stopping by itself,
@@ -978,7 +1135,7 @@ final class CorrectionPage: NSObject {
     private func changed() {
         applyLimits()
         if let id = selected { CorrectionStore.save(settings, for: id) }
-        if engine.active, !engine.restarting { engine.update(settings) }
+        if engine.active, !engine.restarting { engine.update(settings); engine.showGuide() }
         refresh(nil)
     }
     // The monitor in signal pixels, as the compositor sees it.
