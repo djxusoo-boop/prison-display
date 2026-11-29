@@ -1791,7 +1791,7 @@ final class CorrectionPage: NSObject {
                 "opcionesBandas": PlasmaCare.bandChoices.map { $0.0 }, "limpiezas": PlasmaCare.cleanChoices,
                 "volumen": SystemVolume.level.map { percent($0) } ?? -1, "silencio": SystemVolume.muted,
                 "permisoTeclado": PhoneControls.allowed]
-        if let (asked, site) = videoAsked, Date().timeIntervalSince(asked) < 8 { out["video"] = BrowserVideo.status(site) }
+        if let (asked, site) = videoAsked, Date().timeIntervalSince(asked) < 8 { out["video"] = BrowserVideo.snapshot(site) }
         return out
     }
     private func remotePerform(_ order: String, _ value: String?) -> String? {
@@ -1851,10 +1851,10 @@ final class CorrectionPage: NSObject {
                 let area = engine.active ? CGDisplayBounds(engine.virtualID) : (menuMonitor.map { CGDisplayBounds($0) } ?? .null)
                 guard !area.isNull, area.width > 0 else { return "No encuentro la tele conectada." }
                 let parts = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-                return BrowserVideo.toScreen(site, area, chromeProfile: parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil,
-                                             netflixProfile: parts.count > 2 && !parts[2].isEmpty ? parts[2] : nil)
+                let chrome = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil, netflix = parts.count > 2 && !parts[2].isEmpty ? parts[2] : nil
+                return BrowserVideo.request { BrowserVideo.toScreen(site, area, chromeProfile: chrome, netflixProfile: netflix) }
             }
-            if text != "estado" { return BrowserVideo.perform(site, String(text.prefix(200))) }
+            if text != "estado" { let name = String(text.prefix(200)); return BrowserVideo.request { BrowserVideo.perform(site, name) } }
         case "raton", "rueda", "clic", "tecla", "texto", "media":
             guard PhoneControls.allowed else { return PhoneControls.missing }
             switch order {

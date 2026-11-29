@@ -1,3 +1,8 @@
+## 0.4.52 · Elegir vídeo de YouTube desde el mando, sin cuelgues
+
+- Arreglado: la app se quedaba colgada mientras macOS pedía permiso para controlar Brave o Chrome. Ahora todo lo del navegador va aparte (osascript con tiempo límite) y la app y el mando siguen respondiendo; si el Mac espera ese permiso, el mando lo avisa.
+- Lista de vídeos en la pestaña Vídeo (YouTube): con miniatura, título y canal, de lo que enseñe YouTube (búsqueda, inicio, suscripciones, historial, ver más tarde, o «A continuación» mientras ves un vídeo). Tocar uno lo pone en la tele a pantalla completa. Necesita «Permitir JavaScript de eventos de Apple» en el navegador.
+
 ## 0.4.51 · Netflix desde el mando
 
 - La pestaña YouTube pasa a llamarse **Vídeo** y tiene arriba YouTube o Netflix. Con Netflix: título y capítulo, barra de tiempo, pausa, 10 segundos atrás y adelante (con el reproductor de Netflix, sin romperlo), siguiente capítulo, silencio, **Saltar intro**, buscar y abrir Netflix.

@@ -372,7 +372,7 @@ enum BrowserVideo {
         }
         var info: String {
             switch self {
-            case .youtube: return "(function(){var v=document.querySelector('video');var o={t:document.title.replace(/^[(][0-9]+[)] /,'').replace(/ - YouTube$/,'')};if(v){o.p=v.paused;o.c=v.currentTime||0;o.d=isFinite(v.duration)?v.duration:0;o.r=v.playbackRate;o.m=v.muted}return JSON.stringify(o)})()"
+            case .youtube: return "(function(){var v=document.querySelector('video');var o={t:document.title.replace(/^[(][0-9]+[)] /,'').replace(/ - YouTube$/,'')};if(v){o.p=v.paused;o.c=v.currentTime||0;o.d=isFinite(v.duration)?v.duration:0;o.r=v.playbackRate;o.m=v.muted}o.l=" + BrowserVideo.listing + ";return JSON.stringify(o)})()"
             case .netflix: return "(function(){var v=document.querySelector('video');var e=document.querySelector('[data-uia=video-title]');var t=e?[...e.childNodes].map(function(x){return x.textContent.trim()}).filter(Boolean).join(' · '):document.title;var o={t:t,intro:!!document.querySelector('[data-uia=player-skip-intro],[data-uia=player-skip-recap],[data-uia=player-skip-preplay]')};if(v){o.p=v.paused;o.c=v.currentTime||0;o.d=isFinite(v.duration)?v.duration:0;o.m=v.muted}return JSON.stringify(o)})()"
             }
         }
@@ -418,6 +418,9 @@ enum BrowserVideo {
         }
     }
     static let browsers = [("com.brave.Browser", "Brave Browser"), ("com.google.Chrome", "Google Chrome")]
+    // The videos the YouTube page shows (home, search, subscriptions, or the
+    // ones beside the video being watched): id, title and channel.
+    static let listing = "(function(){var out=[],seen={},now=(location.search.match(/v=([A-Za-z0-9_-]{11})/)||[])[1];document.querySelectorAll('a[href*=watch]').forEach(function(a){if(out.length>=40)return;var m=(a.getAttribute('href')||'').match(/v=([A-Za-z0-9_-]{11})/);if(!m||seen[m[1]]||m[1]===now)return;var r=a.closest('ytd-rich-item-renderer,ytd-video-renderer,ytd-compact-video-renderer,ytd-grid-video-renderer,ytd-playlist-video-renderer,yt-lockup-view-model,ytd-playlist-panel-video-renderer');if(!r)return;var te=r.querySelector('#video-title,h3 a,h3');var t=te?(te.getAttribute('title')||te.textContent||'').trim():'';if(!t)return;var c=null;r.querySelectorAll('a').forEach(function(x){var h=x.getAttribute('href')||'';if(!c&&(h.indexOf('/@')===0||h.indexOf('/channel/')===0)&&x.textContent.trim())c=x});if(!c)c=r.querySelector('.ytContentMetadataViewModelMetadataText,.yt-content-metadata-view-model__metadata-text');seen[m[1]]=1;out.push({i:m[1],t:t.slice(0,140),c:c?c.textContent.trim().slice(0,60):''})});return out})()"
     struct Found { let app: NSRunningApplication; let name: String }
     static func running(_ site: Site) -> [Found] {
         let found = site.browsers.compactMap { id, name in NSRunningApplication.runningApplications(withBundleIdentifier: id).first.map { Found(app: $0, name: name) } }
@@ -426,15 +429,77 @@ enum BrowserVideo {
     static func quoted(_ text: String) -> String {
         "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
-    private static func run(_ source: String) -> (String?, String?) {
-        var error: NSDictionary?
-        let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
-        if let error = error {
-            let number = error[NSAppleScript.errorNumber] as? Int ?? 0
-            return (nil, number == -1743 ? "permiso" : (error[NSAppleScript.errorMessage] as? String ?? "error"))
+    // Everything that talks to the browser runs here, never on the main
+    // thread: macOS may hold an AppleScript while it asks for permission.
+    static let queue = DispatchQueue(label: "local.airedisplay.video")
+    private static let ignorePipe: Void = { signal(SIGPIPE, SIG_IGN) }()
+    // osascript in a separate process, so a stuck answer can be cut off.
+    private static func run(_ source: String, timeout: Double = 20) -> (String?, String?) {
+        let process = Process(), output = Pipe(), errors = Pipe(), input = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-"]
+        process.standardInput = input; process.standardOutput = output; process.standardError = errors
+        _ = ignorePipe
+        do { try process.run() } catch { return (nil, "error") }
+        // write(2), not FileHandle: a closed pipe must not stop the app.
+        let fd = input.fileHandleForWriting.fileDescriptor, bytes = Array(source.utf8)
+        var sent = 0
+        while sent < bytes.count {
+            let n = bytes[sent...].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            if n <= 0 { break }; sent += n
         }
-        return (result?.stringValue, nil)
+        input.fileHandleForWriting.closeFile()
+        let done = DispatchSemaphore(value: 0)
+        var outData = Data(), errData = Data()
+        DispatchQueue.global().async { outData = output.fileHandleForReading.readDataToEndOfFile(); done.signal() }
+        DispatchQueue.global().async { errData = errors.fileHandleForReading.readDataToEndOfFile(); done.signal() }
+        lock.lock(); busyMark = Date(); lock.unlock()
+        defer { lock.lock(); busyMark = nil; lock.unlock() }
+        if done.wait(timeout: .now() + timeout) == .timedOut || done.wait(timeout: .now() + 2) == .timedOut {
+            process.terminate(); return (nil, "tiempo")
+        }
+        process.waitUntilExit()
+        let text = String(decoding: outData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if process.terminationStatus != 0 {
+            let problem = String(decoding: errData, as: UTF8.self)
+            return (nil, problem.contains("-1743") ? "permiso" : (problem.isEmpty ? "error" : problem))
+        }
+        return (text, nil)
     }
+    // For the phone, from the main thread: the last state read, a message
+    // and whether the Mac is waiting for an answer.
+    private static var cached: [Site: [String: Any]] = [:]
+    private static var lists: [Site: [[String: String]]] = [:]
+    private static var message: (String, Date)?
+    private static var reading = false, pending = 0
+    static func request(_ job: @escaping () -> String?) -> String? {
+        if pending >= 2 { return waiting }
+        pending += 1
+        queue.async {
+            let answer = job()
+            DispatchQueue.main.async { pending -= 1; message = answer.map { ($0, Date()) } }
+        }
+        return nil
+    }
+    static let waiting = "El Mac está esperando: si en el iMac hay una ventana que pide controlar el navegador, pulsa «Aceptar»."
+    static func snapshot(_ site: Site) -> [String: Any] {
+        if !reading {
+            reading = true
+            queue.async {
+                var state = status(site)
+                if let list = state["lista"] as? [[String: String]] { state["lista"] = nil; DispatchQueue.main.async { lists[site] = list } }
+                DispatchQueue.main.async { cached[site] = state; reading = false }
+            }
+        }
+        var out = cached[site] ?? ["sitio": site.rawValue, "navegador": "", "pestana": false, "cargando": true]
+        if let (text, when) = message, Date().timeIntervalSince(when) < 12 { out["aviso"] = text }
+        lock.lock(); let since = busyMark; lock.unlock()
+        if let since = since, Date().timeIntervalSince(since) > 4 { out["aviso"] = waiting }
+        if let list = lists[site] { out["lista"] = list }
+        return out
+    }
+    private static let lock = NSLock()
+    private static var busyMark: Date?
     // Puts the site's tab in front of its window and the window in front,
     // then runs the JavaScript (or answers "si"); "no" when there is no tab.
     static func script(_ name: String, _ site: Site, javascript: String?) -> String {
@@ -487,7 +552,7 @@ enum BrowserVideo {
         set { refusedAt = newValue ? Date() : nil }
     }
     private static func press(_ app: NSRunningApplication, _ code: CGKeyCode, _ flags: CGEventFlags, after: Double) {
-        app.activate(options: [.activateIgnoringOtherApps])
+        DispatchQueue.main.async { app.activate(options: [.activateIgnoringOtherApps]) }
         DispatchQueue.main.asyncAfter(deadline: .now() + after) {
             for down in [true, false] {
                 let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
@@ -499,6 +564,22 @@ enum BrowserVideo {
     // Returns a message for the phone, or nil when it worked.
     static func perform(_ site: Site, _ name: String) -> String? {
         if name == "abrir" { return open(site, URL(string: site.home)!) }
+        if site == .youtube, let page = ["inicio": "https://www.youtube.com", "suscripciones": "https://www.youtube.com/feed/subscriptions",
+                                         "historial": "https://www.youtube.com/feed/history", "despues": "https://www.youtube.com/playlist?list=WL"][name] {
+            return open(site, URL(string: page)!)
+        }
+        if site == .youtube, name.hasPrefix("ver:") {
+            let id = String(name.dropFirst(4))
+            guard id.count == 11, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return "Vídeo no válido." }
+            if let problem = open(site, URL(string: "https://www.youtube.com/watch?v=\(id)")!) { return problem }
+            // Once it loads, the video in full screen.
+            queue.asyncAfter(deadline: .now() + 3.5) {
+                guard !javascriptOff, PhoneControls.allowed, let browser = running(site).first,
+                      run(script(browser.name, site, javascript: "document.fullscreenElement?'1':'0'")).0 == "0" else { return }
+                press(browser.app, 3, [], after: 0.2)
+            }
+            return nil
+        }
         if name.hasPrefix("buscar:") {
             let words = String(name.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !words.isEmpty, let url = site.search(String(words.prefix(150))) else { return nil }
@@ -552,7 +633,7 @@ enum BrowserVideo {
                 process.executableURL = chrome.appendingPathComponent("Contents/MacOS/Google Chrome")
                 process.arguments = ["--profile-directory=\(profile)", site.home]
                 do { try process.run() } catch { return "No se pudo abrir Chrome." }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { _ = toScreen(site, area, netflixProfile: netflixProfile, opened: true) }
+                queue.asyncAfter(deadline: .now() + 4) { _ = toScreen(site, area, netflixProfile: netflixProfile, opened: true) }
                 return nil
             }
             if open.isEmpty {
@@ -561,7 +642,7 @@ enum BrowserVideo {
                 }
                 if #available(macOS 10.15, *) { NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) }
                 else { _ = try? NSWorkspace.shared.launchApplication(at: app, options: [], configuration: [:]) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { _ = toScreen(site, area, netflixProfile: netflixProfile, opened: true) }
+                queue.asyncAfter(deadline: .now() + 4) { _ = toScreen(site, area, netflixProfile: netflixProfile, opened: true) }
                 return nil
             }
         }
@@ -603,9 +684,9 @@ enum BrowserVideo {
         if site == .netflix, !watching, let wanted = netflixProfile?.filter({ $0.isLetter || $0.isNumber || $0 == " " }).prefix(40), !wanted.isEmpty {
             // Netflix's «¿Quién está viendo?»: choose the profile by its name.
             let pick = "(function(n){var l=[...document.querySelectorAll('.profile-name,[data-uia=profile-link] span,.profile-link span')];var e=l.find(function(x){return x.textContent.trim().toLowerCase()===n});if(e){(e.closest('a')||e).click();return '1'}return '0'})('\(wanted.lowercased())')"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { _ = run(script(chosen.name, site, javascript: pick)) }
+            queue.asyncAfter(deadline: .now() + 2) { _ = run(script(chosen.name, site, javascript: pick)) }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (watching ? 1.2 : 3)) {
+        queue.asyncAfter(deadline: .now() + (watching ? 1.2 : 3)) {
             if !javascriptOff, run(script(chosen.name, site, javascript: "document.fullscreenElement?'1':'0'")).0 == "1" { return }
             // On a video, the site's F; elsewhere the browser's full screen (Ctrl+Cmd+F).
             press(chosen.app, 3, watching ? [] : [.maskCommand, .maskControl], after: 0.2)
@@ -658,7 +739,10 @@ enum BrowserVideo {
             (answer, problem) = run(lookScript(browser.name, site, javascript: nil))
         }
         if javascriptOff, let title = answer { out["t"] = title.replacingOccurrences(of: " - YouTube", with: ""); return out }
-        if let answer = answer, let data = answer.data(using: .utf8), let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+        if let answer = answer, let data = answer.data(using: .utf8), var j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            if let list = j.removeValue(forKey: "l") as? [[String: Any]] {
+                out["lista"] = list.map { item in ["i": item["i"] as? String ?? "", "t": item["t"] as? String ?? "", "c": item["c"] as? String ?? ""] }.filter { $0["i"]?.count == 11 }
+            }
             for (k, v) in j { out[k] = v }
         }
         return out
@@ -753,6 +837,8 @@ enum PhoneRemotePage {
     nav button.on{background:none;color:var(--accent);font-weight:600}nav svg{width:25px;height:25px}
     .page{display:none}.page.on{display:block}
     body.nf .solo-yt,body:not(.nf) .solo-nf{display:none!important}
+    .lista{display:flex;flex-direction:column;gap:10px}.lista button{display:flex;justify-content:flex-start;align-items:flex-start;gap:10px;padding:8px;text-align:left;min-height:0}
+    .lista img{width:128px;height:72px;border-radius:10px;object-fit:cover;flex:none;background:#0b0d11}.lista b{display:block;font-size:15px;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.lista small{display:block;color:var(--dim);font-size:13px;margin-top:4px}
     .yttitulo{font-size:17px;font-weight:600;line-height:1.3;margin:0 2px 12px;min-height:22px}
     #ytBarra{height:14px;margin:4px 0 4px;cursor:pointer}.tiempos{display:flex;justify-content:space-between;color:var(--dim);font-size:13px;margin:0 2px 12px;font-variant-numeric:tabular-nums}
     #codigo{font-size:30px;letter-spacing:.3em;text-align:center;margin-bottom:12px}
@@ -799,6 +885,8 @@ enum PhoneRemotePage {
     <button class="big on" data-yt="play" id="ytPlay" aria-label="Reproducir o pausar"><svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg></button>
     <button class="big" data-yt="adelante" aria-label="Adelante 10 segundos"><span>10</span><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button></div>
     <div class="row" style="margin-top:10px"><button data-yt="anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg>Anterior</button><button data-yt="siguiente">Siguiente<svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/></svg></button></div></section>
+    <section class="solo-yt"><div class="chips" id="ytSecciones"><button data-yt="inicio">Inicio</button><button data-yt="suscripciones">Suscripciones</button><button data-yt="historial">Historial</button><button data-yt="despues">Ver más tarde</button></div>
+    <h2 id="listaTitulo" style="margin-top:14px">Vídeos</h2><div class="lista" id="lista"></div><p class="nota" id="listaNota"></p></section>
     <section><h2>Vídeo</h2><div class="grid"><button data-yt="pantalla">Pantalla completa</button><button data-yt="silencio" id="ytSilencio">Silenciar vídeo</button><button data-yt="subtitulos" class="solo-yt">Subtítulos</button><button data-yt="saltar" class="solo-nf">Saltar intro</button></div>
     <div class="vol solo-yt" style="margin-top:10px"><button data-yt="lento" aria-label="Más lento"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="center" style="flex:1;color:var(--text)" id="ytVelocidad">Velocidad</div><button data-yt="rapido" aria-label="Más rápido"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div></section>
     <section class="solo-nf"><h2>Netflix</h2><div class="field"><span>Perfil de Chrome</span><select id="perfilChrome"></select></div>
@@ -864,12 +952,20 @@ enum PhoneRemotePage {
     $('ytTitulo').textContent=hay?(y.t||n):(y.navegador?'No hay ninguna pestaña de '+n+' abierta':'Brave y Chrome están cerrados');
     if(y.perfilesChrome&&y.perfilesChrome.length&&$('perfilChrome').options.length!==y.perfilesChrome.length){const c=$('perfilChrome');c.innerHTML='';y.perfilesChrome.forEach(([d,m])=>c.appendChild(opcion(d,m)));c.value=perfilChrome()}
     for(const b of document.querySelectorAll('[data-yt=saltar]'))b.className='solo-nf'+(y.intro?' on':'');
+    for(const b of document.querySelectorAll('#ytSecciones button'))b.disabled=false;pintaLista(y);
     for(const b of document.querySelectorAll('[data-yt]'))b.disabled=!hay;
     $('ytPlay').innerHTML=y.p===false?'<svg viewBox="0 0 24 24"><path d="M7 4v16M17 4v16"/></svg>':'<svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg>';
     $('ytSilencio').className=y.m?'on':'';$('ytSilencio').textContent=y.m?'Quitar el silencio':'Silenciar vídeo';
     $('ytVelocidad').textContent=y.r?'Velocidad '+String(y.r).replace('.',',')+'×':'Velocidad';
     $('ytBarra').style.visibility=y.d?'visible':'hidden';$('ytTotal').textContent=y.d?hora(y.d):'';ytReloj();
     $('ytNota').textContent=y.aviso||(!y.navegador?'Abre '+n+' en Brave o en Chrome en el Mac, o pulsa «'+n+' en la tele».':(hay&&y.js===false?'Para ver el tiempo y manejar mejor el vídeo, en el Mac: '+y.navegador+' → menú Ver → Opciones para desarrolladores → «Permitir JavaScript de eventos de Apple». Mientras tanto el mando usa las teclas de '+n+'.':''))}
+    let firmaLista='';
+    function pintaLista(y){const l=y.lista||[];const f=l.map(x=>x.i).join(',');$('listaTitulo').textContent=y.d?'A continuación':'Vídeos';
+    $('listaNota').textContent=l.length?'Toca un vídeo para ponerlo en la tele.':(y.pestana===true&&y.js===false?'Para ver aquí la lista de vídeos hace falta «Permitir JavaScript de eventos de Apple» en el navegador del Mac.':(y.cargando?'Cargando…':'Abre una sección de arriba o busca abajo para ver los vídeos.'));
+    if(f===firmaLista)return;firmaLista=f;const c=$('lista');c.innerHTML='';
+    for(const x of l){const b=document.createElement('button');const im=document.createElement('img');im.loading='lazy';im.alt='';im.src='https://i.ytimg.com/vi/'+x.i+'/mqdefault.jpg';
+    const d=document.createElement('div');const t=document.createElement('b');t.textContent=x.t;const ch=document.createElement('small');ch.textContent=x.c||'';d.appendChild(t);d.appendChild(ch);b.appendChild(im);b.appendChild(d);
+    b.onclick=()=>{orden('youtube','ver:'+x.i);aviso('Poniendo «'+x.t+'»…');setTimeout(()=>aviso(''),4000);window.scrollTo({top:0,behavior:'smooth'})};c.appendChild(b)}}
     function ytReloj(){if(!yt||!yt.d){$('ytAhora').textContent='';return}const c=Math.min(yt.d,(yt.c||0)+(yt.p===false?(Date.now()-ytDesde)/1000*(yt.r||1):0));$('ytAhora').textContent=hora(c);$('ytProgreso').style.width=(c/yt.d*100)+'%'}
     setInterval(ytReloj,500);
     async function estado(){const[c,j]=await pedir('/estado','GET');if(c===401){$('mando').hidden=true;$('nav').hidden=true;$('entrar').hidden=false;const e=$('estado');e.textContent='Falta el código';e.className='pill warn';return}if(c===200)pinta(j)}
