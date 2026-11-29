@@ -251,5 +251,23 @@ controller.applicationWillTerminate(Notification(name: NSApplication.willTermina
 check(!controller.sender.workspaceActive && !controller.secondSender.workspaceActive && !controller.receiver.workspaceActive, "closing releases both workflows")
 controller.receiver.connect(try fixtureProfile.link(), previouslyApproved: true)
 check(controller.receiver.viewer?.isVisible != true, "inactive receiver ignores a late connection callback")
+// The other Mac's screens on the map (sent as a correction share older versions ignore).
+let iMacLayout = try? ScreenLayoutShare(data: ScreenLayoutShare(mac: "iMac de xuso", screens: [
+    DeviceMapView.Screen(id: 0, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), title: "Este Mac", detail: "", main: true, virtual: false),
+    DeviceMapView.Screen(id: 0, bounds: CGRect(x: 1920, y: 0, width: 1366, height: 768), title: "BeoVision 4-50 corregida", detail: "", main: false, virtual: true)]).data)
+check(iMacLayout?.pantallas.count == 2 && iMacLayout?.remoteMac.screens.first?.title == "Su pantalla" && iMacLayout?.remoteMac.screens.last?.title == "BeoVision 4-50 corregida" && iMacLayout?.remoteMac.screens.last?.detail == "1366 × 768", "screen layout of the other Mac travels and comes back intact")
+let bigLayout = ScreenLayoutShare(mac: String(repeating: "M", count: 64), screens: (0..<6).map { DeviceMapView.Screen(id: 0, bounds: CGRect(x: $0 * 3840, y: -2160, width: 3840, height: 2160), title: String(repeating: "P", count: 60), detail: "", main: false, virtual: false) })
+check(bigLayout.data.count <= 1024 && (try? ScreenLayoutShare(data: bigLayout.data)) != nil, "the largest screen layout fits in one share (\(bigLayout.data.count) bytes)")
+check((try? CorrectionShare(data: bigLayout.data)) == nil, "older versions cannot take a screen layout for monitor settings (they ignore it)")
+check((try? ScreenLayoutShare(data: Data(#"{"mac":"x","pantallas":[{"t":"a","x":0,"y":0,"w":0,"h":10,"p":true}]}"#.utf8))) == nil && (try? ScreenLayoutShare(data: Data(#"{"mac":"x","pantallas":[]}"#.utf8))) == nil, "an impossible screen layout is rejected")
+DeviceMapView.remoteMacs = { [ iMacLayout!.remoteMac ] }
+controller.sender.deviceMap.frame = NSRect(x: 0, y: 0, width: 700, height: 380); controller.sender.deviceMap.reload()
+let remoteFrames = controller.sender.deviceMap.remoteFramesInView
+check(remoteFrames.count == 1 && remoteFrames.allSatisfy({ controller.sender.deviceMap.bounds.contains($0) }), "the map draws the other Mac's screens inside the view \(remoteFrames)")
+if let rep = controller.sender.deviceMap.bitmapImageRepForCachingDisplay(in: controller.sender.deviceMap.bounds) {
+    controller.sender.deviceMap.cacheDisplay(in: controller.sender.deviceMap.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "build/Workspace-map-remote.png"))
+}
+DeviceMapView.remoteMacs = { [] }
 print("RESULT", checks, "checks", failures, "failures")
 exit(failures == 0 ? 0 : 1)

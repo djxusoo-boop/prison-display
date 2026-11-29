@@ -1,3 +1,7 @@
+## 0.4.46 · El mapa enseña también las pantallas del otro Mac
+
+- Mapa de pantallas: además de las tuyas, salen en gris las del otro Mac conectado, con su nombre (en el MacBook Air, la pantalla del iMac y la tele; en el iMac, las del Air). Son solo para verlas: cada Mac coloca las suyas. Los Mac se mandan su colocación por la conexión cada 15 s y al cambiar algo; si uno se desconecta, sus pantallas desaparecen del mapa en menos de un minuto. Las versiones anteriores ignoran este mensaje sin cortar la conexión.
+
 ## 0.4.45 · La tele extiende el iMac (sin duplicarlo)
 
 - Arreglado: al crear el escritorio de la corrección, macOS podía recuperar una colocación antigua de esas pantallas y duplicar la pantalla del iMac con la tele (la tele como principal y el iMac a 1440 × 900). Ahora la corrección lo deshace al momento, deja la pantalla del Mac como principal con su resolución, pone la tele como escritorio extendido a su derecha, y hace que macOS lo recuerde así.

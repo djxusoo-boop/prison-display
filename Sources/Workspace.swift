@@ -88,6 +88,20 @@ final class PrisonWorkspaceController: NSObject, NSApplicationDelegate, NSWindow
     private var correctionShareTimer: Timer?, correctionSharePending: Timer?
     private func shareCorrections() {
         for data in CorrectionStore.shares() { broadcastBrightness(.correctionShare, data, except: nil) }
+        shareLayout()
+    }
+    // How this Mac's screens are placed, for the map of the Macs it is connected to,
+    // and theirs (forgotten when one stops sending: disconnected).
+    private var remoteLayouts: [Int: (layout: ScreenLayoutShare, time: Date)] = [:]
+    private var layoutPending: Timer?
+    private func shareLayout() {
+        let data = ScreenLayoutShare(mac: brightnessHostName, screens: DeviceMapView.liveScreens()).data
+        guard !data.isEmpty, data.count <= 1024 else { return }
+        broadcastBrightness(.correctionShare, data, except: nil)
+    }
+    private func remoteMacScreens() -> [DeviceMapView.RemoteMac] {
+        remoteLayouts = remoteLayouts.filter { $0.value.time.timeIntervalSinceNow > -40 }
+        return remoteLayouts.sorted { $0.key < $1.key }.map { $0.value.layout.remoteMac }
     }
     private lazy var brightnessHostName = Host.current().localizedName ?? "Este Mac"
     private var toolPages: [Tool: NSView] = [:]
@@ -301,8 +315,11 @@ final class PrisonWorkspaceController: NSObject, NSApplicationDelegate, NSWindow
             self?.correctionSharePending = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in self?.shareCorrections() }
         }
         correctionShareTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.shareCorrections() }
+        DeviceMapView.remoteMacs = { [weak self] in self?.remoteMacScreens() ?? [] }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             LocalBrightness.reapplySoftware(); if self?.tool == .brightness { self?.refreshBrightnessPage() }
+            self?.layoutPending?.invalidate()
+            self?.layoutPending = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in self?.shareLayout() }
             self?.keepWindowOnScreen()
         }
         brightnessQueue.async { [weak self] in
@@ -404,6 +421,13 @@ final class PrisonWorkspaceController: NSObject, NSApplicationDelegate, NSWindow
     private func receiveBrightness(_ kind: Wire.Kind, _ data: Data, source: Int) {
         // Callbacks from a retired role must not affect the new workspace.
         guard (role == .send && source < 2) || (role == .receive && source == 2) else { return }
+        if kind == .correctionShare, let layout = try? ScreenLayoutShare(data: data) {
+            // The other Mac's screens for the map; the first time, ours go back at once.
+            let first = remoteLayouts[source] == nil
+            remoteLayouts[source] = (layout, Date())
+            if first { shareLayout(); NSLog("PRISON mapa: pantallas de «%@» recibidas (%d)", layout.mac, layout.pantallas.count) }
+            return
+        }
         if kind == .correctionShare {
             // Newer settings for a monitor: keep them and pass them on.
             if CorrectionStore.merge(data), role == .send { broadcastBrightness(kind, data, except: source) }
@@ -742,6 +766,33 @@ extension PrisonWorkspaceController: NSMenuDelegate {
         NSGraphicsContext.restoreGraphicsState()
         let image = NSImage(size: NSSize(width: 24, height: 18)); image.addRepresentation(rep); image.isTemplate = true
         return image
+    }
+}
+// How a Mac's screens are placed, sent to the Macs it is connected to so each
+// map also shows the other's. It travels as a correction share: older versions
+// cannot read it as one and ignore it, without breaking the connection.
+struct ScreenLayoutShare: Codable, Equatable {
+    struct Item: Codable, Equatable { let t: String; let x: Int; let y: Int; let w: Int; let h: Int; let p: Bool }
+    let mac: String
+    let pantallas: [Item]
+    init(mac: String, screens: [DeviceMapView.Screen]) {
+        self.mac = Wire.normalizedPeerName(mac) ?? "Otro Mac"
+        pantallas = screens.prefix(6).map { s in
+            Item(t: String((s.title == "Este Mac" ? "Su pantalla" : s.title).prefix(40)), x: Int(s.bounds.minX), y: Int(s.bounds.minY), w: Int(s.bounds.width), h: Int(s.bounds.height), p: s.main)
+        }
+    }
+    init(data: Data) throws {
+        guard data.count <= 1024 else { throw AireError("Colocación de pantallas demasiado grande.") }
+        let share = try JSONDecoder().decode(Self.self, from: data)
+        guard Wire.normalizedPeerName(share.mac) == share.mac, (1...6).contains(share.pantallas.count),
+              share.pantallas.allSatisfy({ Wire.normalizedPeerName($0.t) == $0.t && $0.t.count <= 40 && (1...16384).contains($0.w) && (1...16384).contains($0.h) && abs($0.x) <= 65536 && abs($0.y) <= 65536 }) else {
+            throw AireError("Colocación de pantallas inválida.")
+        }
+        self = share
+    }
+    var data: Data { (try? JSONEncoder().encode(self)) ?? Data() }
+    var remoteMac: DeviceMapView.RemoteMac {
+        DeviceMapView.RemoteMac(name: mac, screens: pantallas.map { DeviceMapView.Screen(id: 0, bounds: CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h), title: $0.t, detail: "\($0.w) × \($0.h)", main: $0.p, virtual: false) })
     }
 }
 #endif

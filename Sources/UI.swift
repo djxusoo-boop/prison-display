@@ -1390,6 +1390,11 @@ final class DeviceMapView: NSView {
     // desktop) and the name shown for that corrected desktop.
     static var hiddenDisplays: () -> Set<CGDirectDisplayID> = { [] }
     static var correctedTitle: () -> String = { "Escritorio corregido" }
+    // The screens of the other Macs connected (each one sends how its own are
+    // placed): drawn in grey beside these, only to see them; each Mac places its own.
+    struct RemoteMac: Equatable { let name: String; let screens: [Screen] }
+    static var remoteMacs: () -> [RemoteMac] = { [] }
+    private var remote: [RemoteMac] = []
     var onMoveScreen: (CGDirectDisplayID, CGPoint) -> Void = DeviceMapView.applyOrigin
     var onPCEdge: (DesktopEdge) -> Void = { _ in }
     var screenNames: (Screen) -> String? = { _ in nil }
@@ -1405,7 +1410,10 @@ final class DeviceMapView: NSView {
         let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in if self?.dragging == nil { self?.reload() } }
         RunLoop.main.add(t, forMode: .common); timer = t
     }
-    func reload() { let next = screens(); if next != current { current = next; needsDisplay = true } }
+    func reload() {
+        let next = screens(), others = DeviceMapView.remoteMacs()
+        if next != current || others != remote { current = next; remote = others; needsDisplay = true }
+    }
 
     static func screenLabel(_ slot: Int) -> String {
         let name = UserDefaults.standard.string(forKey: "PrisonDisplay.workspace.screenName.\(slot + 1)")?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1445,8 +1453,25 @@ final class DeviceMapView: NSView {
 
     // Geometry: fit every screen plus a PC slot into the view.
     private var union: CGRect { current.reduce(CGRect.null) { $0.union($1.bounds) } }
+    // Each other Mac's screens moved beside these (to the right, top-aligned), and the frame around them.
+    private func placedRemote() -> [(mac: RemoteMac, rects: [CGRect], frame: CGRect)] {
+        let local = union.isNull ? CGRect(x: 0, y: 0, width: 1920, height: 1080) : union
+        let gap = max(local.width, local.height) * 0.18
+        var x = local.maxX + gap, result: [(mac: RemoteMac, rects: [CGRect], frame: CGRect)] = []
+        for mac in remote {
+            let u = mac.screens.reduce(CGRect.null) { $0.union($1.bounds) }
+            guard !u.isNull else { continue }
+            let dx = x - u.minX, dy = local.minY - u.minY
+            result.append((mac, mac.screens.map { $0.bounds.offsetBy(dx: dx, dy: dy) }, u.offsetBy(dx: dx, dy: dy)))
+            x += u.width + gap
+        }
+        return result
+    }
+    // For tests: where each other Mac's group is drawn (view points).
+    var remoteFramesInView: [CGRect] { placedRemote().map { viewRect($0.frame) } }
     private func transform() -> (scale: CGFloat, origin: CGPoint) {
-        let u = union.isNull ? CGRect(x: 0, y: 0, width: 1920, height: 1080) : union
+        let local = union.isNull ? CGRect(x: 0, y: 0, width: 1920, height: 1080) : union
+        let u = placedRemote().reduce(local) { $0.union($1.frame) }
         // A small margin all round (room to drop a screen beside another) and
         // the PC's room only on its side: the screens fill as much as they can.
         let side = max(u.width, u.height), margin = side * 0.12, room = pcName == nil ? margin : side * 0.5
@@ -1500,6 +1525,17 @@ final class DeviceMapView: NSView {
             var r = viewRect(screen.bounds)
             if let drag = dragging, drag.index == index, let p = dragPoint { r.origin = CGPoint(x: p.x - drag.offset.x, y: p.y - drag.offset.y) }
             drawBox(r.insetBy(dx: 2, dy: 2), title: screen.title, detail: screen.detail, accent: screen.main ? prisonAccent : (screen.virtual ? NSColor(calibratedRed: 0.35, green: 0.30, blue: 0.62, alpha: 1) : NSColor(calibratedWhite: 0.32, alpha: 1)), menuBar: screen.main)
+        }
+        for group in placedRemote() {
+            let frame = viewRect(group.frame).insetBy(dx: -6, dy: -6)
+            let outline = NSBezierPath(roundedRect: frame, xRadius: 8, yRadius: 8); outline.lineWidth = 1
+            outline.setLineDash([4, 3], count: 2, phase: 0)
+            NSColor.white.withAlphaComponent(0.3).setStroke(); outline.stroke()
+            let label: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.white.withAlphaComponent(0.6)]
+            ("Otro Mac · \(group.mac.name)" as NSString).draw(at: CGPoint(x: frame.minX + 2, y: frame.minY - 16), withAttributes: label)
+            for (screen, rect) in zip(group.mac.screens, group.rects) {
+                drawBox(viewRect(rect).insetBy(dx: 2, dy: 2), title: screen.title, detail: screen.detail, accent: NSColor(calibratedWhite: 0.22, alpha: 1), menuBar: screen.main)
+            }
         }
         if var r = pcRect(), let name = pcName {
             if let drag = dragging, drag.pc, let p = dragPoint { r.origin = CGPoint(x: p.x - drag.offset.x, y: p.y - drag.offset.y) }
@@ -2129,7 +2165,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             deviceMap.translatesAutoresizingMaskIntoConstraints = false
             deviceMap.widthAnchor.constraint(equalTo: map.widthAnchor).isActive = true
             deviceMap.heightAnchor.constraint(equalToConstant: 380).isActive = true
-            addText("Así están colocadas tus pantallas y tu PC. Arrastra una pantalla para pegarla a otra: el ratón pasará por ese borde. Arrastra el PC al lado por el que quieres cruzar a él.", to: map)
+            addText("Así están colocadas tus pantallas y tu PC. Arrastra una pantalla para pegarla a otra: el ratón pasará por ese borde. Arrastra el PC al lado por el que quieres cruzar a él. En gris, las pantallas del otro Mac conectado: solo para verlas, cada Mac coloca las suyas.", to: map)
             let local = card("MONITOR HDMI CON MÁS ESPACIO", in: hdmiRoot)
             addText("1. Conecta el monitor (HDMI, Thunderbolt o USB-C).  2. Elige cuánto espacio quieres.  3. Crear y mostrar. Para volver a la normalidad, Detener.", to: local)
             localDisplay.target = self; localDisplay.action = #selector(localMonitorChanged)
