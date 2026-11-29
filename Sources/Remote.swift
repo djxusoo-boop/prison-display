@@ -282,7 +282,7 @@ final class PhoneRemote {
         let own = request.headers["x-prison"] == "1"   // only the page's own script sends it
         switch (request.method, path) {
         case ("GET", "/"):
-            reply(exchange, PhoneRemoteHTTP.response(200, type: "text/html; charset=utf-8", Data(PhoneRemotePage.html.utf8),
+            reply(exchange, PhoneRemoteHTTP.response(200, type: "text/html; charset=utf-8", Data(PhoneRemotePage.current().utf8),
                                                     extra: ["Content-Security-Policy": "default-src 'self'; connect-src 'self' ws://\(request.headers["host"] ?? ""); img-src 'self' https://i.ytimg.com; script-src 'unsafe-inline'; style-src 'unsafe-inline'"]))
         case ("GET", "/icono.png"):
             if let icon = icon { reply(exchange, PhoneRemoteHTTP.response(200, type: "image/png", icon)) } else { reply(exchange, PhoneRemoteHTTP.json(404, ["error": "No existe."])) }
@@ -742,6 +742,30 @@ enum BrowserVideo {
         if name == "pantalla" {
             // On a video, the site's F (the video fills the screen); anywhere
             // else, the browser's full screen (Ctrl+Cmd+F). Pressing again undoes it.
+            // With JavaScript: look first, then put or take away full screen.
+            let look = "JSON.stringify({fs:!!document.fullscreenElement,win:innerHeight>=screen.height-2&&innerWidth>=screen.width-2,watch:location.pathname.indexOf('/watch')===0})"
+            if !javascriptOff, PhoneControls.allowed {
+                for browser in open {
+                    let (answer, problem) = run(script(browser.name, site, javascript: look))
+                    if problem == "permiso" { return permission(browser.name) }
+                    if answer == "no" { continue }
+                    guard problem == nil, let data = answer?.data(using: .utf8), let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Bool] else { javascriptOff = true; break }
+                    let browserKeys: CGEventFlags = [.maskCommand, .maskControl]
+                    if state["fs"] == true {
+                        // The video fills the screen: leave it, and the browser's full screen too.
+                        _ = run(script(browser.name, site, javascript: "document.exitFullscreen();'ok'"))
+                        queue.asyncAfter(deadline: .now() + 1.2) {
+                            let again = run(script(browser.name, site, javascript: look)).0.flatMap { $0.data(using: .utf8) }.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Bool] }
+                            if again?["win"] == true { press(browser.app, 3, browserKeys, after: 0.2) }
+                        }
+                    } else if state["win"] == true {
+                        press(browser.app, 3, browserKeys, after: 0.2)
+                    } else {
+                        press(browser.app, 3, state["watch"] == true ? [] : browserKeys, after: 0.3)
+                    }
+                    return nil
+                }
+            }
             for browser in open {
                 let (answer, problem) = run(script(browser.name, site, javascript: nil, address: true))
                 if problem == "permiso" { return permission(browser.name) }
@@ -953,6 +977,17 @@ enum SystemVolume {
 
 // The page on the iPhone: Spanish, dark, big buttons, no outside files.
 enum PhoneRemotePage {
+    // A newer page for this same version of the app, put in place without
+    // reinstalling it (Tools/mando-al-imac.sh): «mando-<versión>.html» in
+    // ~/Library/Application Support/PRISON DISPLAY. An app update ignores it.
+    static func current() -> String {
+        guard let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+              let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return html }
+        let file = folder.appendingPathComponent("PRISON DISPLAY/mando-\(version).html")
+        guard let data = try? Data(contentsOf: file), data.count < 600_000, let text = String(data: data, encoding: .utf8),
+              text.contains("<title>Mando de la tele</title>") else { return html }
+        return text
+    }
     static let html = """
     <!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
@@ -988,6 +1023,7 @@ enum PhoneRemotePage {
     .big{min-height:68px}.big svg{width:34px;height:34px}
     .vol{display:flex;align-items:center;gap:10px}.vol button{width:68px;flex:none}
     .bar{flex:1;height:12px;border-radius:99px;background:var(--card2);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
+    .ajuste{display:flex;align-items:center;gap:10px;margin:0 0 10px}.ajuste button{width:64px;flex:none;min-height:56px}.ajuste div{flex:1;text-align:center}.ajuste span{display:block;color:var(--dim);font-size:14px}.ajuste b{font-size:20px;font-variant-numeric:tabular-nums}
     .slider{margin:6px 0 14px}.slider label{display:flex;justify-content:space-between;color:var(--dim);font-size:14px;margin-bottom:4px}.slider b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
     input[type=range]{width:100%;accent-color:var(--accent);height:32px;margin:0}
     #pad{height:calc(min(50vh,380px) / var(--z,1));border-radius:20px;background:radial-gradient(circle at 50% 40%,#1d212a,#14171d);border:1px solid var(--line);touch-action:none;display:flex;align-items:flex-end;justify-content:center;color:#5f6675;font-size:13px;padding:12px;text-align:center}
@@ -1098,9 +1134,13 @@ enum PhoneRemotePage {
     function opcion(valor,texto){const o=document.createElement('option');o.value=valor;o.textContent=texto;return o}
     const deslizadores=[['brillo','Brillo',-50,50],['contraste','Contraste',50,150],['color','Color',0,200],['nitidez','Nitidez',-100,100],['gamma','Gamma (sombras)',60,160],['temperatura','Temperatura',-100,100]];
     function textoValor(k,v){v=+v;if(k==='gamma')return(v/100).toFixed(2).replace('.',',');if(k==='temperatura')return v===0?'Neutra':(v<0?'Cálida '+(-v):'Fría '+v);if(k==='contraste'||k==='color')return v+' %';return(v>0?'+':'')+v}
-    function montaDeslizadores(){const c=$('deslizadores');c.innerHTML='<h2>Ajustes finos</h2>';for(const[k,n,a,b]of deslizadores){const d=document.createElement('div');d.className='slider';d.innerHTML='<label>'+n+'<b id="v-'+k+'"></b></label><input type="range" min="'+a+'" max="'+b+'" step="1" id="r-'+k+'">';c.appendChild(d);const r=d.querySelector('input');let t=null;
-    r.addEventListener('input',()=>{arrastrando=k;$('v-'+k).textContent=textoValor(k,r.value);if(!t)t=setTimeout(()=>{t=null;rapido('imagen',k+':'+r.value)},160)});
-    r.addEventListener('change',()=>{arrastrando=null;orden('imagen',k+':'+r.value)})}}
+    const valores={};let ultimoToque=0;
+    function paso(k,a,b,dir){if(valores[k]===undefined)return;valores[k]=Math.max(a,Math.min(b,valores[k]+dir));arrastrando=k;ultimoToque=Date.now();$('v-'+k).textContent=textoValor(k,valores[k]);rapido('imagen',k+':'+valores[k])}
+    function montaDeslizadores(){const c=$('deslizadores');c.innerHTML='<h2>Ajustes finos</h2>';for(const[k,n,a,b]of deslizadores){const d=document.createElement('div');d.className='ajuste';
+    d.innerHTML='<button aria-label="Bajar '+n+'"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div><span>'+n+'</span><b id="v-'+k+'"></b></div><button aria-label="Subir '+n+'"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>';c.appendChild(d);
+    const[menos,mas]=d.querySelectorAll('button');for(const[bt,dir]of[[menos,-1],[mas,1]]){let espera=null,repite=null;const para=()=>{clearTimeout(espera);clearInterval(repite);espera=repite=null};
+    bt.addEventListener('pointerdown',e=>{e.preventDefault();paso(k,a,b,dir);espera=setTimeout(()=>{repite=setInterval(()=>paso(k,a,b,dir),110)},450)});
+    for(const ev of['pointerup','pointerleave','pointercancel'])bt.addEventListener(ev,para)}}}
     function pinta(j){s=j;$('entrar').hidden=true;$('mando').hidden=false;$('nav').hidden=false;
     const e=$('estado');if(!j.activa){e.textContent='Corrección parada';e.className='pill warn'}else if(j.limpiando){e.textContent='Limpiando · '+j.limpiando+' min';e.className='pill warn'}else if(j.negro){e.textContent='Tele en negro';e.className='pill off'}else{e.textContent='Tele encendida';e.className='pill ok'}
     aviso(j.aviso||(j.permisoTeclado===false?'Para el ratón, el teclado y la reproducción falta el permiso de Accesibilidad para PRISON DISPLAY en el Mac.':''));
@@ -1115,7 +1155,7 @@ enum PhoneRemotePage {
     for(const id of['ajustes','ajustes2'])[...$(id).children].forEach((b,i)=>b.className=i===j.ajuste?'on':'');
     [...$('senales').children].forEach(b=>b.className=b.textContent===j.senal?'on':'');
     const im=j.imagen||{};$('brilloTexto').textContent='Brillo '+textoValor('brillo',im.brillo||0);
-    for(const[k]of deslizadores){if(arrastrando===k||im[k]===undefined)continue;$('r-'+k).value=im[k];$('v-'+k).textContent=textoValor(k,im[k])}
+    if(Date.now()-ultimoToque>1500)arrastrando=null;for(const[k]of deslizadores){if(arrastrando===k||im[k]===undefined)continue;valores[k]=im[k];$('v-'+k).textContent=textoValor(k,im[k])}
     $('volBar').style.width=(j.volumen>=0?j.volumen:0)+'%';$('silencio').className=j.silencio?'on':'';$('silencio').querySelector('span').textContent=j.silencio?'Quitar el silencio':'Silenciar';
     $('orbita').className='switch'+(j.orbita?' on':'');if(document.activeElement!==$('negroTras'))$('negroTras').value=String(j.negroTras);if(document.activeElement!==$('bandas'))$('bandas').value=String(j.bandas);
     $('limpiar').textContent=j.limpiando?'Parar la limpieza':'Limpiar marcas';$('limpiar').disabled=!j.activa;

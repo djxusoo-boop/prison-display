@@ -1,3 +1,9 @@
+## 0.4.56 · Imagen con botones y pantalla completa que se quita
+
+- Ajustes finos de imagen con botones − y + en vez de deslizadores: cada toque es un punto, y dejándolo pulsado sigue subiendo o bajando.
+- Pantalla completa (YouTube y Netflix): si ya está en pantalla completa, el mismo botón la quita (la del vídeo y la del navegador).
+- Los cambios que son solo de la página del mando ya no necesitan reinstalar la app: Tools/mando-al-imac.sh deja la página nueva junto a la app (~/Library/Application Support/PRISON DISPLAY/mando-<versión>.html) y basta con recargar en el móvil. Al actualizar la app se usa otra vez la página que trae dentro.
+
 ## 0.4.55 · Ratón del mando fluido
 
 - El ratón del mando va por una línea que se queda abierta (WebSocket): cada movimiento del dedo sale al momento, sin esperar respuesta ni abrir conexiones nuevas. Solo la abre un móvil con el código y desde la propia página.
