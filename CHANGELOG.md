@@ -1,3 +1,7 @@
+## 0.4.45 · La tele extiende el iMac (sin duplicarlo)
+
+- Arreglado: al crear el escritorio de la corrección, macOS podía recuperar una colocación antigua de esas pantallas y duplicar la pantalla del iMac con la tele (la tele como principal y el iMac a 1440 × 900). Ahora la corrección lo deshace al momento, deja la pantalla del Mac como principal con su resolución, pone la tele como escritorio extendido a su derecha, y hace que macOS lo recuerde así.
+
 ## 0.4.44 · Mando en el iPhone y la BeoVision fija a su resolución propia
 
 - Nuevo apartado «6 · MANDO EN EL IPHONE» en Corregir monitor: la tele no tiene mando y el iPhone hace de mando. Al activarlo, el Mac sirve una página (dirección y código QR en la tarjeta) solo para aparatos de la misma red, con un código de 6 cifras que se pide una vez por iPhone (tras 5 fallos hay que esperar un minuto; «Código nuevo» echa a los que ya entraban). Desde el iPhone: apagar la tele a negro y encenderla, ajustes de imagen, brillo, señal, limpiar marcas y empezar o detener la corrección. El código también sale en el menú del icono de arriba.

@@ -293,13 +293,14 @@ enum CorrectionDisplays {
         guard list(32, &ids, &count) == .success else { return [] }
         return ids.prefix(Int(count)).filter { !isOnline($0) && CGDisplayVendorNumber($0) != 0xA1DE && CGDisplayVendorNumber($0) != 0 && CGDisplayIsBuiltin($0) == 0 }
     }
-    static func unmirror(_ displays: [CGDirectDisplayID]) {
+    // `permanently`: macOS also remembers it for this set of screens.
+    static func unmirror(_ displays: [CGDirectDisplayID], permanently: Bool = false) {
         let mirrored = displays.filter { $0 != 0 && CGDisplayMirrorsDisplay($0) != kCGNullDirectDisplay }
         guard !mirrored.isEmpty else { return }
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success else { return }
         for id in mirrored { CGConfigureDisplayMirrorOfDisplay(config, id, kCGNullDirectDisplay) }
-        CGCompleteDisplayConfiguration(config, .forSession)
+        CGCompleteDisplayConfiguration(config, permanently ? .permanently : .forSession)
     }
     static func setMode(_ id: CGDirectDisplayID, width: Int, height: Int) { ModeKeeper.setMode(id, width: width, height: height) }
     static func online() -> [CGDirectDisplayID] {
@@ -610,7 +611,18 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             return "macOS no encendió el escritorio virtual. Este Mac admite dos pantallas externas y el monitor ya cuenta como una: detén las pantallas enviadas a otros Mac y vuelve a intentarlo."
         }
         virtual = screen; virtualID = id; physicalOrigin = origin
-        arrange()
+        // macOS remembers how it last saw each set of screens and brings it back
+        // when the corrected desktop appears: after a restart it may duplicate
+        // the Mac's own screen with the TV, the TV as the main one. Undo that (the
+        // Mac's screen stays itself, the TV extends it) and let macOS remember it.
+        var remember = false
+        if CGDisplayIsInMirrorSet(display) != 0 || display == CGMainDisplayID() {
+            NSLog("PRISON corrección: macOS duplicó la tele al crear el escritorio; se deshace")
+            CorrectionDisplays.unmirror(CorrectionDisplays.online(), permanently: true)
+            _ = Self.wait(seconds: 3) { CGDisplayIsInMirrorSet(display) == 0 }
+            remember = true
+        }
+        arrange(permanently: remember)
         showWindow()
         checkArrangementSoon()
         installHotKey()
@@ -818,13 +830,17 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
 
     // The virtual desktop takes the monitor's place in the arrangement; the
     // monitor itself moves just beyond it, where the pointer is kept out.
-    private func arrange() {
+    private func arrange(permanently: Bool = false) {
         guard let origin = physicalOrigin else { return }
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success else { return }
+        // The Mac's own screen stays the main one (the one at 0,0).
+        if let builtin = CorrectionDisplays.online().first(where: { CGDisplayIsBuiltin($0) != 0 }), builtin != CGMainDisplayID(), origin != .zero {
+            CGConfigureDisplayOrigin(config, builtin, 0, 0)
+        }
         CGConfigureDisplayOrigin(config, virtualID, Int32(origin.x), Int32(origin.y))
         CGConfigureDisplayOrigin(config, physical, Int32(origin.x) + Int32(settings.desktopWidth), Int32(origin.y))
-        CGCompleteDisplayConfiguration(config, .forSession)
+        CGCompleteDisplayConfiguration(config, permanently ? .permanently : .forSession)
         _ = Self.wait(seconds: 2) { CGDisplayBounds(self.virtualID).origin == origin }
     }
     private func physicalFrameInCocoa() -> NSRect {
