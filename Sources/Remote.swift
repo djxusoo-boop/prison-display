@@ -43,6 +43,51 @@ enum PhoneRemoteHTTP {
     static func json(_ status: Int, _ object: [String: Any], extra: [String: String] = [:]) -> Data {
         response(status, (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8), extra: extra)
     }
+    // WebSocket (the pointer): the handshake answer and the frames.
+    static func sha1(_ message: Data) -> Data {
+        var h: [UInt32] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
+        var bytes = [UInt8](message), length = UInt64(bytes.count) * 8
+        bytes.append(0x80)
+        while bytes.count % 64 != 56 { bytes.append(0) }
+        for i in (0..<8).reversed() { bytes.append(UInt8((length >> (UInt64(i) * 8)) & 0xff)) }
+        func rotate(_ x: UInt32, _ n: UInt32) -> UInt32 { (x << n) | (x >> (32 - n)) }
+        for chunk in stride(from: 0, to: bytes.count, by: 64) {
+            var w = [UInt32](repeating: 0, count: 80)
+            for i in 0..<16 { w[i] = (0..<4).reduce(UInt32(0)) { ($0 << 8) | UInt32(bytes[chunk + i * 4 + $1]) } }
+            for i in 16..<80 { w[i] = rotate(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1) }
+            var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4]
+            for i in 0..<80 {
+                let (f, k): (UInt32, UInt32) = i < 20 ? ((b & c) | (~b & d), 0x5A827999) : i < 40 ? (b ^ c ^ d, 0x6ED9EBA1) : i < 60 ? ((b & c) | (b & d) | (c & d), 0x8F1BBCDC) : (b ^ c ^ d, 0xCA62C1D6)
+                let t = rotate(a, 5) &+ f &+ e &+ k &+ w[i]
+                e = d; d = c; c = rotate(b, 30); b = a; a = t
+            }
+            h[0] = h[0] &+ a; h[1] = h[1] &+ b; h[2] = h[2] &+ c; h[3] = h[3] &+ d; h[4] = h[4] &+ e
+        }
+        return Data(h.flatMap { v in (0..<4).map { UInt8((v >> (24 - UInt32($0) * 8)) & 0xff) } })
+    }
+    static func socketAccept(_ key: String) -> String {
+        sha1(Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8)).base64EncodedString()
+    }
+    enum Frame { case text(String), close, other }
+    // One frame from the phone (masked, small), and how many bytes it took;
+    // nil while more is coming. Throws on anything not expected.
+    static func frame(_ data: Data) throws -> (Frame, Int)? {
+        let b = [UInt8](data.prefix(14))
+        guard b.count >= 2 else { return nil }
+        let opcode = b[0] & 0x0f, masked = b[1] & 0x80 != 0
+        var length = Int(b[1] & 0x7f), at = 2
+        guard masked, b[0] & 0x80 != 0, length != 127 else { throw Invalid() }
+        if length == 126 { guard b.count >= 4 else { return nil }; length = Int(b[2]) << 8 | Int(b[3]); at = 4 }
+        guard length <= 512 else { throw Invalid() }
+        guard data.count >= at + 4 + length else { return nil }
+        let all = [UInt8](data.prefix(at + 4 + length)), mask = Array(all[at..<(at + 4)])
+        let payload = (0..<length).map { all[at + 4 + $0] ^ mask[$0 % 4] }
+        switch opcode {
+        case 1: return (.text(String(decoding: payload, as: UTF8.self)), at + 4 + length)
+        case 8: return (.close, at + 4 + length)
+        default: return (.other, at + 4 + length)
+        }
+    }
     static func cookie(_ headers: [String: String], _ name: String) -> String? {
         for part in (headers["cookie"] ?? "").split(separator: ";") {
             let pair = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
@@ -124,7 +169,7 @@ final class PhoneRemote {
     private var open = 0                             // connections being answered (queue)
     private final class Exchange {
         let connection: NWConnection, remote: [UInt8]
-        var buffer = Data(), done = false
+        var buffer = Data(), done = false, socket = false, seen = Date()
         init(_ connection: NWConnection, _ remote: [UInt8]) { self.connection = connection; self.remote = remote }
     }
     init(port: UInt16 = PhoneRemote.defaultPort) { self.port = port }
@@ -179,7 +224,7 @@ final class PhoneRemote {
         let exchange = Exchange(connection, remote); open += 1
         connection.start(queue: queue)
         // Nobody keeps a connection open: each request from the phone is a short one.
-        queue.asyncAfter(deadline: .now() + 15) { [weak self] in self?.finish(exchange) }
+        queue.asyncAfter(deadline: .now() + 15) { [weak self] in if !exchange.socket { self?.finish(exchange) } }
         receive(exchange)
     }
     private func receive(_ exchange: Exchange) {
@@ -197,6 +242,34 @@ final class PhoneRemote {
         guard !exchange.done else { return }
         exchange.connection.send(content: data, completion: .contentProcessed { [weak self] _ in self?.queue.async { self?.finish(exchange) } })
     }
+    private func readSocket(_ exchange: Exchange) {
+        exchange.connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, complete, error in
+            guard let self = self, !exchange.done else { return }
+            if let data = data { exchange.buffer.append(data); exchange.seen = Date() }
+            do {
+                while let (frame, used) = try PhoneRemoteHTTP.frame(exchange.buffer) {
+                    exchange.buffer = Data(exchange.buffer.dropFirst(used))
+                    switch frame {
+                    case .text(let message):
+                        let parts = message.split(separator: " ", maxSplits: 1).map(String.init)
+                        let order = ["m": "raton", "r": "rueda", "c": "clic"][parts.first ?? ""]
+                        if let order = order, parts.count == 2 { _ = self.pointer?(order, parts[1]) }
+                    case .close: self.finish(exchange); return
+                    case .other: break
+                    }
+                }
+            } catch { self.finish(exchange); return }
+            if complete || error != nil || exchange.buffer.count > 8192 { self.finish(exchange); return }
+            self.readSocket(exchange)
+        }
+    }
+    // A pointer line nobody uses for two minutes is closed (the phone opens it again).
+    private func watchSocket(_ exchange: Exchange) {
+        queue.asyncAfter(deadline: .now() + 30) { [weak self] in
+            guard let self = self, !exchange.done else { return }
+            if Date().timeIntervalSince(exchange.seen) > 120 { self.finish(exchange) } else { self.watchSocket(exchange) }
+        }
+    }
     private func finish(_ exchange: Exchange) {
         guard !exchange.done else { return }
         exchange.done = true; open -= 1; exchange.connection.cancel()
@@ -210,7 +283,7 @@ final class PhoneRemote {
         switch (request.method, path) {
         case ("GET", "/"):
             reply(exchange, PhoneRemoteHTTP.response(200, type: "text/html; charset=utf-8", Data(PhoneRemotePage.html.utf8),
-                                                    extra: ["Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"]))
+                                                    extra: ["Content-Security-Policy": "default-src 'self'; connect-src 'self' ws://\(request.headers["host"] ?? ""); img-src 'self' https://i.ytimg.com; script-src 'unsafe-inline'; style-src 'unsafe-inline'"]))
         case ("GET", "/icono.png"):
             if let icon = icon { reply(exchange, PhoneRemoteHTTP.response(200, type: "image/png", icon)) } else { reply(exchange, PhoneRemoteHTTP.json(404, ["error": "No existe."])) }
         case ("POST", "/entrar"):
@@ -225,6 +298,17 @@ final class PhoneRemote {
             }
             attempts[who] = nil
             reply(exchange, PhoneRemoteHTTP.json(200, ["ok": true], extra: ["Set-Cookie": "prison=\(addToken()); Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict"]))
+        case ("GET", "/raton"):
+            // The pointer's own line, kept open: every move goes at once.
+            let host = request.headers["host"] ?? "", origin = request.headers["origin"] ?? ""
+            guard authorized(request), origin == "http://" + host, request.headers["upgrade"]?.lowercased() == "websocket",
+                  let key = request.headers["sec-websocket-key"], key.count < 64 else {
+                reply(exchange, PhoneRemoteHTTP.json(403, ["error": "No."])); return
+            }
+            let head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(PhoneRemoteHTTP.socketAccept(key))\r\n\r\n"
+            exchange.socket = true; exchange.buffer = Data(); exchange.seen = Date()
+            exchange.connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+            readSocket(exchange); watchSocket(exchange)
         case ("GET", "/estado"), ("POST", "/orden"):
             guard authorized(request) else { reply(exchange, PhoneRemoteHTTP.json(401, ["error": "Escribe el código."])); return }
             var order: String?, value: String?
@@ -329,15 +413,40 @@ enum PhoneControls {
             }
         }
     }
+    // The phone's moves arrive in uneven bursts over Wi‑Fi: the pointer glides
+    // through each one (a little every 8 ms) instead of jumping.
+    private static let glideQueue = DispatchQueue(label: "PrisonDisplay.pointer")
+    private static var owedX = 0.0, owedY = 0.0, glider: DispatchSourceTimer?, idleTicks = 0
+    private static func glideTick() {
+        if abs(owedX) < 0.5 && abs(owedY) < 0.5 {
+            idleTicks += 1
+            if idleTicks > 60 { glider?.cancel(); glider = nil }
+            return
+        }
+        idleTicks = 0
+        let close = abs(owedX) < 2 && abs(owedY) < 2
+        let sx = close ? owedX : owedX * 0.45, sy = close ? owedY : owedY * 0.45
+        owedX -= sx; owedY -= sy
+        move(dx: sx, dy: sy)
+    }
+    private static func flush() { if owedX != 0 || owedY != 0 { move(dx: owedX, dy: owedY); owedX = 0; owedY = 0 } }
     static func perform(_ order: String, _ text: String) {
-        switch order {
-        case "raton":
-            let d = text.split(separator: ",").compactMap { Double($0) }
-            guard d.count == 2, d.allSatisfy({ abs($0) <= 3000 }) else { return }
-            move(dx: d[0], dy: d[1])
-        case "rueda": if let amount = Int32(text), abs(amount) <= 3000 { scroll(amount) }
-        case "clic": if ["izquierdo", "derecho", "doble"].contains(text) { click(text) }
-        default: break
+        glideQueue.async {
+            switch order {
+            case "raton":
+                let d = text.split(whereSeparator: { $0 == "," || $0 == " " }).compactMap { Double($0) }
+                guard d.count == 2, d.allSatisfy({ $0.isFinite && abs($0) <= 3000 }) else { return }
+                owedX += d[0]; owedY += d[1]
+                if glider == nil {
+                    let timer = DispatchSource.makeTimerSource(queue: glideQueue)
+                    timer.schedule(deadline: .now(), repeating: .milliseconds(8), leeway: .milliseconds(1))
+                    timer.setEventHandler { glideTick() }
+                    glider = timer; idleTicks = 0; timer.resume()
+                }
+            case "rueda": if let amount = Int32(text), abs(amount) <= 3000 { scroll(amount) }
+            case "clic": if ["izquierdo", "derecho", "doble"].contains(text) { flush(); click(text) }
+            default: break
+            }
         }
     }
     static func scroll(_ amount: Int32) { post(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: amount, wheel2: 0, wheel3: 0)) }
@@ -1040,15 +1149,21 @@ enum PhoneRemotePage {
     async function orden(o,v){try{const[c,j]=await pedir('/orden','POST',{orden:o,valor:v==null?null:String(v)});if(c===401)return estado();if(c===200){if(j.activa!==undefined)pinta(j);else if(j.aviso)aviso(j.aviso)}}catch(e){sinConexion()}}
     function rapido(o,v){pedir('/orden','POST',{orden:o,valor:String(v)}).then(([c,j])=>{if(c===401)return estado();if(j&&j.aviso)aviso(j.aviso)}).catch(sinConexion)}
     const pad=$('pad');let ult=null,mov=0,ini=0,dedos=0,ac={x:0,y:0,r:0},tm=null;
+    let ws=null,wsListo=false,wsIntentos=0;
+    function abreWs(){if(ws||wsIntentos>5)return;try{ws=new WebSocket('ws://'+location.host+'/raton')}catch(e){ws=null;return}
+    ws.onopen=()=>{wsListo=true;wsIntentos=0};ws.onclose=()=>{ws=null;wsListo=false;wsIntentos++};ws.onerror=()=>{}}
+    function porWs(t){if(wsListo&&ws&&ws.readyState===1){ws.send(t);return true}abreWs();return false}
     let enVuelo=false;
-    function vacia(){tm=null;if(enVuelo)return;let o=null,v=null;
+    function vacia(){tm=null;
+    if(wsListo){const x=Math.round(ac.x),y=Math.round(ac.y);if(x||y){if(porWs('m '+x+' '+y)){ac.x-=x;ac.y-=y}}const r=Math.round(ac.r);if(r&&porWs('r '+r))ac.r=0;if(!Math.round(ac.x)&&!Math.round(ac.y)&&!Math.round(ac.r))return}
+    if(enVuelo)return;let o=null,v=null;
     if(Math.round(ac.x)||Math.round(ac.y)){o='raton';v=Math.round(ac.x)+','+Math.round(ac.y);ac.x-=Math.round(ac.x);ac.y-=Math.round(ac.y)}else if(Math.round(ac.r)){o='rueda';v=String(Math.round(ac.r));ac.r=0}
     if(!o)return;enVuelo=true;pedir('/orden','POST',{orden:o,valor:v}).catch(sinConexion).finally(()=>{enVuelo=false;if(Math.round(ac.x)||Math.round(ac.y)||Math.round(ac.r))vacia()})}
-    pad.addEventListener('touchstart',e=>{e.preventDefault();if(e.touches.length===1){mov=0;ini=Date.now();dedos=1}else dedos=Math.max(dedos,e.touches.length);const t=e.touches[0];ult={x:t.clientX,y:t.clientY};pad.className='toca'},{passive:false});
+    pad.addEventListener('touchstart',e=>{e.preventDefault();abreWs();if(e.touches.length===1){mov=0;ini=Date.now();dedos=1}else dedos=Math.max(dedos,e.touches.length);const t=e.touches[0];ult={x:t.clientX,y:t.clientY};pad.className='toca'},{passive:false});
     pad.addEventListener('touchmove',e=>{e.preventDefault();const t=e.touches[0];const dx=t.clientX-ult.x,dy=t.clientY-ult.y;ult={x:t.clientX,y:t.clientY};mov+=Math.abs(dx)+Math.abs(dy);
     if(e.touches.length>1){ac.r+=dy*2}else{const v=Math.hypot(dx,dy),k=v>14?3.4:(v>6?2.3:1.4);ac.x+=dx*k;ac.y+=dy*k}if(!enVuelo)vacia()},{passive:false});
-    pad.addEventListener('touchend',e=>{e.preventDefault();if(e.touches.length===0){pad.className='';if(mov<10&&Date.now()-ini<350)rapido('clic',dedos>1?'derecho':'izquierdo');dedos=0}},{passive:false});
-    let actual='mando';function pestana(t){actual=t;if(t==='youtube')orden(sitio,'estado');for(const b of document.querySelectorAll('nav button'))b.className=b.dataset.tab===t?'on':'';for(const p of document.querySelectorAll('.page'))p.className='page'+(p.id==='p-'+t?' on':'');try{localStorage.setItem('pestana',t)}catch(e){}}
+    pad.addEventListener('touchend',e=>{e.preventDefault();if(e.touches.length===0){pad.className='';if(mov<10&&Date.now()-ini<350){const k=dedos>1?'derecho':'izquierdo';if(!porWs('c '+k))rapido('clic',k)}dedos=0}},{passive:false});
+    let actual='mando';function pestana(t){actual=t;if(t==='raton'){wsIntentos=0;abreWs()}if(t==='youtube')orden(sitio,'estado');for(const b of document.querySelectorAll('nav button'))b.className=b.dataset.tab===t?'on':'';for(const p of document.querySelectorAll('.page'))p.className='page'+(p.id==='p-'+t?' on':'');try{localStorage.setItem('pestana',t)}catch(e){}}
     for(const b of document.querySelectorAll('nav button'))b.onclick=()=>pestana(b.dataset.tab);
     const tamanos=[['Normal',1],['Grande',1.18],['Muy grande',1.36],['Enorme',1.6]];let tam=1.18;
     function ponTamano(z){tam=z;document.documentElement.style.zoom=z;document.documentElement.style.setProperty('--z',z);try{localStorage.setItem('tamano',String(z))}catch(e){}

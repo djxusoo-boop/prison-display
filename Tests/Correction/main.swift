@@ -256,6 +256,31 @@ let moveOrder = http("POST", "/orden", #"{"orden":"raton","valor":"12,-5"}"#, co
 check(moveOrder.code == 200 && phoneOrders.last == "raton" && ((try? JSONSerialization.jsonObject(with: moveOrder.body)) as? [String: Any])?["activa"] == nil, "mover el ratón responde enseguida, sin todo el estado")
 let pageText = String(decoding: home.body, as: UTF8.self)
 check(["data-tab=\"raton\"", "id=\"pad\"", "data-media=\"play\"", "data-vol=\"+\"", "id=\"deslizadores\"", "id=\"orbita\"", "apple-touch-icon"].allSatisfy { pageText.contains($0) }, "la página trae mando, ratón, imagen y tele")
+var socketMoves: [String] = []
+let socketLock = NSLock()
+phone.pointer = { order, value in socketLock.lock(); socketMoves.append(order + " " + value); socketLock.unlock(); return true }
+func pointerSocket(cookie: String?, origin: String) -> URLSessionWebSocketTask {
+    var request = URLRequest(url: URL(string: "ws://127.0.0.1:\(remotePort)/raton")!)
+    if let cookie = cookie { request.setValue("prison=\(cookie)", forHTTPHeaderField: "Cookie") }
+    request.setValue(origin, forHTTPHeaderField: "Origin")
+    let task = phoneSession.webSocketTask(with: request); task.resume(); return task
+}
+let goodSocket = pointerSocket(cookie: phoneToken, origin: "http://127.0.0.1:\(remotePort)")
+for message in ["m 7 -2", "m 3 4", "r -40", "c izquierdo"] { goodSocket.send(.string(message)) { _ in } }
+var waitUntil = Date().addingTimeInterval(4)
+while Date() < waitUntil { socketLock.lock(); let n = socketMoves.count; socketLock.unlock(); if n >= 4 { break }; RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+socketLock.lock(); let got = socketMoves; socketLock.unlock()
+check(got == ["raton 7 -2", "raton 3 4", "rueda -40", "clic izquierdo"], "la línea abierta del ratón entrega cada movimiento en orden (\(got))")
+goodSocket.cancel(with: .goingAway, reason: nil)
+socketLock.lock(); socketMoves = []; socketLock.unlock()
+let badSockets = [pointerSocket(cookie: nil, origin: "http://127.0.0.1:\(remotePort)"), pointerSocket(cookie: phoneToken, origin: "http://otra-web.example")]
+for task in badSockets { task.send(.string("m 50 50")) { _ in } }
+waitUntil = Date().addingTimeInterval(1.5)
+while Date() < waitUntil { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+socketLock.lock(); let leaked = socketMoves; socketLock.unlock()
+check(leaked.isEmpty, "sin código, o desde otra web, la línea del ratón no se abre")
+for task in badSockets { task.cancel() }
+phone.pointer = nil
 for _ in 0..<5 { _ = http("POST", "/entrar", #"{"codigo":"\#(wrongPin)"}"#) }
 check(http("POST", "/entrar", #"{"codigo":"\#(phone.pin)"}"#).code == 429, "tras 5 códigos equivocados hay que esperar un minuto")
 phone.newPin()
@@ -266,4 +291,20 @@ let beoFrame = CGSize(width: 1366, height: 768)
 let beoFull: CorrectionSettings = { var t = CorrectionSettings(); t.geometry = CorrectionSettings.fullGeometry(desktopWidth: DisplayOverride.beoVision.desktop.width, desktopHeight: DisplayOverride.beoVision.desktop.height); return t }()
 check(CorrectionSettings.layout(frame: beoFrame, desktop: CGSize(width: beoFull.desktopWidth, height: beoFull.desktopHeight), settings: beoFull) == CGRect(x: 0, y: 0, width: 1366, height: 768), "con 1366 × 768 el escritorio ocupa la tele entera, píxel a píxel")
 UserDefaults().removePersistentDomain(forName: suite)
+// Línea abierta del ratón (WebSocket)
+check(PhoneRemoteHTTP.socketAccept("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "respuesta del saludo WebSocket como en el RFC 6455")
+check(PhoneRemoteHTTP.sha1(Data("abc".utf8)).map { String(format: "%02x", $0) }.joined() == "a9993e364706816aba3e25717850c26c9cd0d89d", "SHA-1 de abc")
+do {
+    let mask: [UInt8] = [1, 2, 3, 4], text = Array("m 5 -3".utf8)
+    var bytes: [UInt8] = [0x81, 0x80 | UInt8(text.count)] + mask
+    bytes += text.enumerated().map { $0.element ^ mask[$0.offset % 4] }
+    let whole = Data(bytes)
+    if case .text(let t)?? = (try? PhoneRemoteHTTP.frame(whole))?.map({ $0.0 }) { check(t == "m 5 -3", "trama de texto leída") } else { check(false, "trama de texto leída") }
+    check((try? PhoneRemoteHTTP.frame(whole))??.1 == whole.count, "la trama dice cuánto ocupa")
+    check(((try? PhoneRemoteHTTP.frame(whole.prefix(5))) ?? nil) == nil, "trama a medias: espera más")
+    var unmasked = bytes; unmasked[1] &= 0x7f
+    check((try? PhoneRemoteHTTP.frame(Data(unmasked))) == nil, "trama sin máscara rechazada")
+    check((try? PhoneRemoteHTTP.frame(Data([0x81, 0xFF] + [UInt8](repeating: 0, count: 12)))) == nil, "trama enorme rechazada")
+    if case .close?? = (try? PhoneRemoteHTTP.frame(Data([0x88, 0x80, 0, 0, 0, 0])))?.map({ $0.0 }) { check(true, "trama de cierre") } else { check(false, "trama de cierre") }
+}
 print("RESULT \(checks) checks \(failures) failures"); exit(failures == 0 ? 0 : 1)

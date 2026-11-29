@@ -1,3 +1,9 @@
+## 0.4.55 · Ratón del mando fluido
+
+- El ratón del mando va por una línea que se queda abierta (WebSocket): cada movimiento del dedo sale al momento, sin esperar respuesta ni abrir conexiones nuevas. Solo la abre un móvil con el código y desde la propia página.
+- En el Mac el puntero se desliza a través de cada movimiento (un poco cada 8 ms) en vez de saltar, aunque la wifi entregue los movimientos a golpes.
+- Arreglado: las miniaturas de la lista de vídeos de YouTube no se veían (la página no dejaba cargar imágenes de YouTube).
+
 ## 0.4.54 · Flechas y OK para YouTube y Netflix, ratón sin retraso
 
 - Cruceta con **OK** en la pestaña Vídeo: las flechas mueven un marco morado entre los vídeos que enseña el navegador (YouTube o Netflix), bajando la página cuando hace falta; OK abre el marcado; la flecha curva vuelve a la página anterior.
