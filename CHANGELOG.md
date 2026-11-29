@@ -1,3 +1,10 @@
+## 0.4.44 · Mando en el iPhone y la BeoVision fija a su resolución propia
+
+- Nuevo apartado «6 · MANDO EN EL IPHONE» en Corregir monitor: la tele no tiene mando y el iPhone hace de mando. Al activarlo, el Mac sirve una página (dirección y código QR en la tarjeta) solo para aparatos de la misma red, con un código de 6 cifras que se pide una vez por iPhone (tras 5 fallos hay que esperar un minuto; «Código nuevo» echa a los que ya entraban). Desde el iPhone: apagar la tele a negro y encenderla, ajustes de imagen, brillo, señal, limpiar marcas y empezar o detener la corrección. El código también sale en el menú del icono de arriba.
+- Escritorio de 1366 × 768, igual que la BeoVision: con la corrección puesta la imagen va píxel a píxel, igual de nítida que sin ella.
+- Al elegir la resolución propia de la tele (o empezar la corrección con ella), la primera vez se ponen solos los márgenes a cero y el escritorio a juego. Cada señal guarda además sus propios ajustes mientras se usa.
+- Después de reiniciar, la corrección ya no se rinde: durante los primeros minutos lo reintenta cada pocos segundos y, si macOS dejó la tele duplicada o como pantalla principal, la vuelve a poner como pantalla ampliada (solo si dejaste la corrección encendida).
+
 ## 0.4.43 · Cuidar la tele de plasma y su resolución propia con un botón
 
 - Nuevo apartado «5 · CUIDAR LA TELE DE PLASMA» en Corregir monitor. La BeoVision 4-50 es de plasma y se marca con imágenes fijas; su menú tenía protecciones y, sin la caja BeoSystem, ahora las hace la app: mueve la imagen 1 o 2 píxeles cada minuto y medio (no se nota), pone la tele en negro poco a poco si la imagen se queda quieta el rato elegido (nadie toca el ratón ni el teclado y no se mueve nada; un vídeo en marcha no la apaga) y vuelve en cuanto algo se mueve. «Limpiar marcas» pasa una barra blanca por toda la tele el tiempo elegido. Las bandas de los lados pueden ser negras o grises. En una tele de plasma conocida viene puesto; en otros monitores, quitado.

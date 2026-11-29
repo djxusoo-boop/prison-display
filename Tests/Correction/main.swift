@@ -257,5 +257,9 @@ check(http("POST", "/entrar", #"{"codigo":"\#(phone.pin)"}"#).code == 429, "tras
 phone.newPin()
 check(http("GET", "/estado", cookie: phoneToken).code == 401, "un código nuevo echa a los iPhone que ya entraban")
 phone.stop(); UserDefaults().removePersistentDomain(forName: remoteSuite)
+// La BeoVision a su resolución propia: escritorio igual que la tele, píxel a píxel.
+let beoFrame = CGSize(width: 1366, height: 768)
+let beoFull: CorrectionSettings = { var t = CorrectionSettings(); t.geometry = CorrectionSettings.fullGeometry(desktopWidth: DisplayOverride.beoVision.desktop.width, desktopHeight: DisplayOverride.beoVision.desktop.height); return t }()
+check(CorrectionSettings.layout(frame: beoFrame, desktop: CGSize(width: beoFull.desktopWidth, height: beoFull.desktopHeight), settings: beoFull) == CGRect(x: 0, y: 0, width: 1366, height: 768), "con 1366 × 768 el escritorio ocupa la tele entera, píxel a píxel")
 UserDefaults().removePersistentDomain(forName: suite)
 print("RESULT \(checks) checks \(failures) failures"); exit(failures == 0 ? 0 : 1)

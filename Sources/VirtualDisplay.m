@@ -49,7 +49,7 @@ static void ADRetireHelper(NSTask *task, NSPipe *input) {
 // Every size of «Corregir monitor» (CorrectionSettings.desktopSizes, same
 // order). The corrected desktop offers all of them, so changing its size is an
 // ordinary mode change: no display is removed or added and no screen goes dark.
-static const NSUInteger ADCorrectionSizes[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2048, 1152}, {2560, 1440}, {3200, 1800}, {3840, 2160},
+static const NSUInteger ADCorrectionSizes[][2] = {{1280, 720}, {1366, 768}, {1600, 900}, {1920, 1080}, {2048, 1152}, {2560, 1440}, {3200, 1800}, {3840, 2160},
                                                   {1440, 900}, {1680, 1050}, {1920, 1200}, {2560, 1600}};
 static const NSUInteger ADCorrectionSizeCount = sizeof(ADCorrectionSizes) / sizeof(ADCorrectionSizes[0]);
 static BOOL ADIsCorrectionSize(NSUInteger width, NSUInteger height) {

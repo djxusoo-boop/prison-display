@@ -86,7 +86,7 @@ struct CorrectionSettings: Codable, Equatable {
     }
     static let screenAspects: [(String, Double?)] = [("Automática", nil), ("16:9 · TV panorámica", 16.0 / 9), ("16:10", 16.0 / 10), ("4:3", 4.0 / 3), ("5:4 · sin estirar", 5.0 / 4)]
     // The desktop drawn on the monitor: 16:9 sizes, then 16:10, each from small to large.
-    static let desktopSizes: [(Int, Int)] = [(1280, 720), (1600, 900), (1920, 1080), (2048, 1152), (2560, 1440), (3200, 1800), (3840, 2160),
+    static let desktopSizes: [(Int, Int)] = [(1280, 720), (1366, 768), (1600, 900), (1920, 1080), (2048, 1152), (2560, 1440), (3200, 1800), (3840, 2160),
                                              (1440, 900), (1680, 1050), (1920, 1200), (2560, 1600)]
     static let scaleRange = 0.3...1.5
     // Keep the margins; put the image back in the middle at the largest size.
@@ -302,6 +302,26 @@ enum CorrectionDisplays {
         CGCompleteDisplayConfiguration(config, .forSession)
     }
     static func setMode(_ id: CGDirectDisplayID, width: Int, height: Int) { ModeKeeper.setMode(id, width: width, height: height) }
+    static func online() -> [CGDirectDisplayID] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 32); var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(32, &ids, &count) == .success else { return [] }
+        return Array(ids.prefix(Int(count)))
+    }
+    // A monitor with the correction left on that macOS duplicated or made the
+    // main screen (after a restart, or when the TV describes itself anew): back
+    // to an extended screen beside the Mac's own, as the correction needs.
+    // True when something was changed.
+    static func makeExtended(_ id: CGDirectDisplayID) -> Bool {
+        let all = online()
+        guard all.contains(id) else { return false }
+        if CGDisplayIsInMirrorSet(id) != 0 { unmirror(all); return true }
+        guard id == CGMainDisplayID(), let builtin = all.first(where: { CGDisplayIsBuiltin($0) != 0 }) else { return false }
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success else { return false }
+        CGConfigureDisplayOrigin(config, builtin, 0, 0)
+        CGConfigureDisplayOrigin(config, id, Int32(CGDisplayBounds(builtin).width), 0)
+        return CGCompleteDisplayConfiguration(config, .forSession) == .success
+    }
     // The resolutions the monitor really receives through its cable, largest
     // first. On Intel Macs macOS also lists sizes that the graphics card draws
     // scaled inside another signal (1600 × 900 inside 1920 × 1080 on the iMac's
@@ -445,7 +465,7 @@ struct DisplayOverride {
     // behind an HDMI→VGA converter, as made by Tools/BeoVision/crear-archivo.py.
     static let beoVision = DisplayOverride(vendor: 0x34a9, product: 0xa027, name: "BeoVision 4-50",
         edid: Data(base64Encoded: "AP///////wA0qSegNgYAAAoPAQOAbj54itr/o1hKoikXSUshSwCBgIFAYUBFQIGPYU8BAQEB3yFQsFEAJjAmtTYATGxCAAAY3yFWqlEAJjAgtTYATGxCAAAYAAAA/QAweA9uEQAKICAgICAgAAAA/ABCZW9WaXNpb240LTUwAVMCAwQAAjqAGHE4LUBYLEUATGxCAAAeAR0AclHQHiBuKFUATGxCAAAeAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOg==")!,
-        native: [(1366, 768), (1360, 768)], desktop: (1600, 900))
+        native: [(1366, 768), (1360, 768)], desktop: (1366, 768))
     static let known = [beoVision]
     static func entry(for display: CGDirectDisplayID) -> DisplayOverride? {
         known.first { $0.vendor == CGDisplayVendorNumber(display) && $0.product == CGDisplayModelNumber(display) }
@@ -578,7 +598,13 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             return message as String? ?? "No se pudo crear el escritorio virtual."
         }
         let id = screen.displayID
-        guard Self.wait(seconds: 10, until: { CorrectionDisplays.isOnline(id) && Int(CGDisplayPixelsWide(id)) == settings.desktopWidth }) else {
+        // Right after a restart macOS may duplicate the new desktop with another
+        // screen (it then shows the other's size at 0,0): an extended screen of its own.
+        var unmirrored = false
+        guard Self.wait(seconds: 10, until: {
+            if !unmirrored, CorrectionDisplays.isOnline(id), CGDisplayIsInMirrorSet(id) != 0 { unmirrored = true; CorrectionDisplays.unmirror(CorrectionDisplays.online()) }
+            return CorrectionDisplays.isOnline(id) && Int(CGDisplayPixelsWide(id)) == settings.desktopWidth
+        }) else {
             NSLog("PRISON corrección: virtual %u en línea %d ancho %d (pedido %d) modo %@", id, CorrectionDisplays.isOnline(id) ? 1 : 0, Int(CGDisplayPixelsWide(id)), settings.desktopWidth, "\(CGDisplayBounds(id))")
             if prepared == nil { screen.destroy() }
             return "macOS no encendió el escritorio virtual. Este Mac admite dos pantallas externas y el monitor ya cuenta como una: detén las pantallas enviadas a otros Mac y vuelve a intentarlo."
@@ -1253,7 +1279,7 @@ final class CorrectionPage: NSObject {
         first.addArrangedSubview(overrideRow); overrideRow.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true
         overrideRow.isHidden = true
         for (w, h) in CorrectionSettings.desktopSizes {
-            let ratio = w * 9 == h * 16 ? "16:9" : "16:10"
+            let ratio = abs(Double(w) / Double(h) - 16.0 / 9) < 0.01 ? "16:9" : "16:10"
             desktopPopup.addItem(withTitle: "\(w) × \(h) · \(ratio)")
         }
         desktopPopup.target = self; desktopPopup.action = #selector(chooseDesktop)
@@ -1418,7 +1444,7 @@ final class CorrectionPage: NSObject {
         if same, geometry == nil { return }
         // The picture's size and place belong to each signal: keep the old one's, bring back the new one's.
         if let old = old, !same { CorrectionStore.saveGeometry(settings, monitor: id, width: old.width, height: old.height) }
-        let next = geometry ?? CorrectionStore.geometry(monitor: id, width: width, height: height)
+        let next = geometry ?? CorrectionStore.geometry(monitor: id, width: width, height: height) ?? nativeGeometry(id, width, height)
         CorrectionStore.setSignal(id, width: width, height: height)
         refresh("Señal cambiada a \(width) × \(height). La TV tarda un par de segundos en volver a mostrar la imagen.")
         CorrectionEngine.onRunLoop(after: 2.5) { [weak self] in
@@ -1542,9 +1568,10 @@ final class CorrectionPage: NSObject {
         autoStarts = []; autoGaveUp = false
         guard ScreenCaptureAccess.permitted() else { CorrectionEngine.askForPermission(); return CorrectionEngine.permissionMissing }
         ModeKeeper.noteBuiltinIfMissing()
-        let saved = CorrectionStore.load(id)
+        if CorrectionDisplays.makeExtended(id) { _ = CorrectionEngine.wait(seconds: 3) { CGDisplayIsInMirrorSet(id) == 0 && id != CGMainDisplayID() } }
         // Another tool (Monitor HDMI) may have left the monitor at another size.
         CorrectionStore.restoreModes(monitor: id)
+        let saved = settingsForStart(id, CorrectionStore.load(id))
         if let error = engine.start(display: id, settings: saved) { return error }
         CorrectionStore.setAutoStart(true, for: id); CorrectionStore.rememberModes(monitor: id); settings = saved; reload()
         return nil
@@ -1566,21 +1593,58 @@ final class CorrectionPage: NSObject {
     // stop trying (the screens would flash black every few seconds).
     private var autoStarts: [Date] = []
     private var autoGaveUp = false
+    // Right after the Mac starts, macOS takes a while to place the screens (the
+    // TV may be duplicated or be the main one for a moment): during these first
+    // minutes the correction keeps trying every few seconds and never gives up.
+    private let launched = Date()
+    private var autoRetry: Timer?
+    private var extendTries = 0
     func autoStartIfNeeded() {
         guard !engine.active, !engine.restarting, !waking, !autoGaveUp else { return }
+        let settling = Date().timeIntervalSince(launched) < 300
+        if extendTries < 3, let tv = CorrectionDisplays.online().first(where: { CorrectionStore.autoStart($0) && CGDisplayIsBuiltin($0) == 0 && CGDisplayVendorNumber($0) != 0xA1DE && monitorBusy($0) == nil }),
+           CGDisplayIsInMirrorSet(tv) != 0 || tv == CGMainDisplayID() {
+            extendTries += 1
+            if CorrectionDisplays.makeExtended(tv) { refresh("La tele estaba duplicada o como pantalla principal: vuelve a ser una pantalla ampliada para la corrección.") }
+            retryAutoStart(after: 4); return
+        }
         guard let id = CorrectionDisplays.candidates().first(where: { CorrectionStore.autoStart($0) && monitorBusy($0) == nil }) else { return }
         autoStarts = autoStarts.filter { $0.timeIntervalSinceNow > -120 }
-        if autoStarts.count >= 3 {
+        if autoStarts.count >= 3, !settling {
             autoGaveUp = true
             refresh("La corrección se ha detenido sola varias veces seguidas; no vuelve a arrancar sola hasta que pulses Empezar.")
             return
         }
         autoStarts.append(Date())
-        let saved = CorrectionStore.load(id)
         CorrectionStore.restoreModes(monitor: id)
-        if let error = engine.start(display: id, settings: saved) { reload(); refresh("No se pudo reanudar la corrección: \(error)"); return }
+        let saved = settingsForStart(id, CorrectionStore.load(id))
+        if let error = engine.start(display: id, settings: saved) {
+            reload(); refresh("No se pudo reanudar la corrección: \(error)" + (settling ? " Vuelve a intentarlo sola en unos segundos." : ""))
+            if settling { retryAutoStart(after: 8) }
+            return
+        }
+        extendTries = 0
         settings = saved; reload(); refresh("Corrección reanudada con tus ajustes guardados.")
         restoreModesSoon(id)
+    }
+    private func retryAutoStart(after seconds: Double) {
+        autoRetry?.invalidate()
+        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in self?.autoStartIfNeeded() }
+        autoRetry = timer; RunLoop.main.add(timer, forMode: .common)
+    }
+    // The TV's own resolution (a known display file) with settings made for
+    // another signal: the whole picture, pixel for pixel, the first time.
+    private func nativeGeometry(_ id: CGDirectDisplayID, _ width: Int, _ height: Int) -> CorrectionSettings.Geometry? {
+        guard let entry = DisplayOverride.entry(for: id), entry.native.contains(where: { $0.width == width && $0.height == height }) else { return nil }
+        let desktop = CorrectionSettings.desktopSizes.contains(where: { $0 == (width, height) }) ? (width, height) : entry.desktop
+        return CorrectionSettings.fullGeometry(desktopWidth: desktop.0, desktopHeight: desktop.1)
+    }
+    private func settingsForStart(_ id: CGDirectDisplayID, _ saved: CorrectionSettings) -> CorrectionSettings {
+        guard let mode = CGDisplayCopyDisplayMode(id), CorrectionStore.geometry(monitor: id, width: mode.width, height: mode.height) == nil,
+              let full = nativeGeometry(id, mode.width, mode.height), saved.geometry != full else { return saved }
+        var next = saved; next.geometry = full
+        CorrectionStore.save(next, for: id); CorrectionStore.saveGeometry(next, monitor: id, width: mode.width, height: mode.height)
+        return next
     }
     // A monitor with the correction left on that macOS keeps dark (the TV with
     // «Preguntar qué mostrar»): create the corrected desktop first, which makes
@@ -1632,8 +1696,10 @@ final class CorrectionPage: NSObject {
         ModeKeeper.noteBuiltinIfMissing()
         startButton.isEnabled = false; statusLabel.stringValue = "Preparando el escritorio corregido…"
         CorrectionEngine.onRunLoop {
+            if CorrectionDisplays.makeExtended(id) { _ = CorrectionEngine.wait(seconds: 3) { CGDisplayIsInMirrorSet(id) == 0 && id != CGMainDisplayID() } }
             // Another tool (Monitor HDMI) may have left the monitor at another size.
             CorrectionStore.restoreModes(monitor: id)
+            self.settings = self.settingsForStart(id, self.settings); self.showSettings()
             let error = self.engine.start(display: id, settings: self.settings)
             if error == nil { CorrectionStore.setAutoStart(true, for: id); CorrectionStore.rememberModes(monitor: id) }
             self.startButton.isEnabled = true
@@ -1750,7 +1816,11 @@ final class CorrectionPage: NSObject {
     // (The monitor's own size is kept by ModeKeeper when the user changes it in macOS.)
     private func changed(guide: Bool = true) {
         applyLimits()
-        if let id = selected { CorrectionStore.save(settings, for: id) }
+        if let id = selected {
+            CorrectionStore.save(settings, for: id)
+            // Kept for the signal in use too: coming back to it brings these back.
+            if let mode = CGDisplayCopyDisplayMode(id) { CorrectionStore.saveGeometry(settings, monitor: id, width: mode.width, height: mode.height) }
+        }
         if engine.active, !engine.restarting { engine.update(settings); if guide { engine.showGuide() } }
         refresh(nil)
     }
