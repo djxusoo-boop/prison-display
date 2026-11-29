@@ -1404,6 +1404,7 @@ final class CorrectionPage: NSObject {
         remoteInfo.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
         remote.status = { [weak self] in self?.remoteStatus() ?? [:] }
         remote.perform = { [weak self] order, value in self?.remotePerform(order, value) }
+        remote.icon = PhoneRemote.makeIcon()
         if remote.enabled, !CommandLine.arguments.contains("--layout-preview") { remote.start() }
         showRemote()
         engine.onStopped = { [weak self] reason in self?.refresh(reason) }
@@ -1774,33 +1775,85 @@ final class CorrectionPage: NSObject {
     // «Mando en el iPhone»: what the phone shows and what it can do.
     private func remoteStatus() -> [String: Any] {
         let monitor = menuMonitor, current = monitor.flatMap { CGDisplayCopyDisplayMode($0) }
+        let plasma = monitor.map { PlasmaCare.isPlasma($0) } ?? false, p = settings.picture, grey = settings.bandGrey
+        func percent(_ v: Double) -> Int { Int((v * 100).rounded()) }
         return ["activa": engine.active, "monitor": monitor.map { CorrectionDisplays.name($0) } ?? "",
                 "negro": engine.black != nil, "limpiando": engine.cleaningUntil.map { max(1, Int(($0.timeIntervalSinceNow / 60).rounded(.up))) } ?? 0,
-                "ajustes": CorrectionSettings.picturePresets.map { $0.0 }, "ajuste": menuPreset ?? -1,
-                "brillo": Int((settings.picture.brightness * 100).rounded()),
+                "ajustes": CorrectionSettings.picturePresets.map { $0.0 }, "ajuste": menuPreset ?? -1, "brillo": percent(p.brightness),
+                "imagen": ["brillo": percent(p.brightness), "contraste": percent(p.contrast), "color": percent(p.saturation),
+                           "nitidez": percent(p.sharpness), "gamma": percent(p.gamma), "temperatura": percent(p.temperature)],
                 "senales": monitor.map { CorrectionDisplays.signals($0).map { "\($0.width) × \($0.height)" } } ?? [],
-                "senal": current.map { "\($0.width) × \($0.height)" } ?? ""]
+                "senal": current.map { "\($0.width) × \($0.height)" } ?? "",
+                "orbita": settings.orbitOn(plasma: plasma), "negroTras": settings.idleMinutes(plasma: plasma),
+                "opcionesNegro": PlasmaCare.idleChoices.map { [$0.0, $0.1] as [Any] },
+                "bandas": PlasmaCare.bandChoices.indices.min(by: { abs(PlasmaCare.bandChoices[$0].1 - grey) < abs(PlasmaCare.bandChoices[$1].1 - grey) }) ?? 0,
+                "opcionesBandas": PlasmaCare.bandChoices.map { $0.0 }, "limpiezas": PlasmaCare.cleanChoices,
+                "volumen": SystemVolume.level.map { percent($0) } ?? -1, "silencio": SystemVolume.muted,
+                "permisoTeclado": PhoneControls.allowed]
     }
     private func remotePerform(_ order: String, _ value: String?) -> String? {
+        let text = value ?? ""
+        func clamp(_ v: Double, _ r: ClosedRange<Double>) -> Double { min(max(v, r.lowerBound), r.upperBound) }
         switch order {
         case "negro", "encender", "limpiar", "parar":
             guard engine.active else { return "Primero empieza la corrección." }
             if order == "negro" || order == "encender" { engine.setBlack(order == "negro") }
-            else if order == "parar" { engine.stopCleaning() } else if engine.cleaningUntil == nil { engine.startCleaning(minutes: 15) }
+            else if order == "parar" { engine.stopCleaning() }
+            else if engine.cleaningUntil == nil { engine.startCleaning(minutes: Int(text).flatMap { PlasmaCare.cleanChoices.contains($0) ? $0 : nil } ?? 15) }
             refresh(nil)
         case "ajuste":
-            guard let index = value.flatMap({ Int($0) }), CorrectionSettings.picturePresets.indices.contains(index) else { return "Ajuste desconocido." }
+            guard let index = Int(text), CorrectionSettings.picturePresets.indices.contains(index) else { return "Ajuste desconocido." }
             menuApplyPreset(index)
         case "brillo":
-            let next = settings.picture.brightness + (value == "-1" ? -0.05 : 0.05)
-            settings.picture.brightness = (min(max(next, CorrectionSettings.brightnessRange.lowerBound), CorrectionSettings.brightnessRange.upperBound) * 100).rounded() / 100
+            let next = settings.picture.brightness + (text == "-1" ? -0.05 : 0.05)
+            settings.picture.brightness = (clamp(next, CorrectionSettings.brightnessRange) * 100).rounded() / 100
             showSettings(); changed(guide: false)
+        case "imagen":
+            let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let n = Double(parts[1]), n.isFinite else { return "Ajuste no válido." }
+            var p = settings.picture
+            switch parts[0] {
+            case "brillo": p.brightness = clamp(n / 100, CorrectionSettings.brightnessRange)
+            case "contraste": p.contrast = clamp(n / 100, CorrectionSettings.contrastRange)
+            case "color": p.saturation = clamp(n / 100, CorrectionSettings.saturationRange)
+            case "nitidez": p.sharpness = clamp(n / 100, CorrectionSettings.sharpnessRange)
+            case "gamma": p.gamma = clamp(n / 100, CorrectionSettings.gammaRange)
+            case "temperatura": p.temperature = clamp(n / 100, CorrectionSettings.temperatureRange)
+            default: return "Ajuste no válido."
+            }
+            settings.picture = p; showSettings(); changed(guide: false)
+        case "original": settings.picture = .init(); showSettings(); changed(guide: false)
+        case "orbita": settings.orbit = text == "si"; showSettings(); changed(guide: false)
+        case "negroTras":
+            guard let minutes = Int(text), PlasmaCare.idleChoices.contains(where: { $0.1 == minutes }) else { return "Tiempo no válido." }
+            settings.idleBlack = minutes; showSettings(); changed(guide: false)
+        case "bandas":
+            guard let index = Int(text), PlasmaCare.bandChoices.indices.contains(index) else { return "Bandas no válidas." }
+            let grey = PlasmaCare.bandChoices[index].1; settings.bands = grey == 0 ? nil : grey; showSettings(); changed(guide: false)
         case "senal":
-            let size = (value ?? "").components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap { Int($0) }
+            let size = text.components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap { Int($0) }
             guard size.count == 2, let monitor = menuMonitor, CorrectionDisplays.signals(monitor).contains(where: { $0.width == size[0] && $0.height == size[1] }) else { return "Esa señal no existe." }
             menuApplySignal(width: size[0], height: size[1])
         case "empezar": return setActive(true)
         case "detener": _ = setActive(false)
+        case "volumen":
+            let level = SystemVolume.level ?? 0.5
+            let next = text == "+" ? level + 0.0625 : (text == "-" ? level - 0.0625 : (Double(text) ?? level * 100) / 100)
+            SystemVolume.set(next); if text == "+" { SystemVolume.muted = false }
+        case "silencio": SystemVolume.muted = !SystemVolume.muted
+        case "raton", "rueda", "clic", "tecla", "texto", "media":
+            guard PhoneControls.allowed else { return PhoneControls.missing }
+            switch order {
+            case "raton":
+                let d = text.split(separator: ",").compactMap { Double($0) }
+                guard d.count == 2, d.allSatisfy({ abs($0) <= 3000 }) else { return nil }
+                PhoneControls.move(dx: d[0], dy: d[1])
+            case "rueda": if let amount = Int32(text), abs(amount) <= 3000 { PhoneControls.scroll(amount) }
+            case "clic": PhoneControls.click(text)
+            case "tecla": _ = PhoneControls.key(text)
+            case "texto": PhoneControls.type(String(text.prefix(200)))
+            default: _ = PhoneControls.media(text)
+            }
         default: return "Orden desconocida."
         }
         return nil

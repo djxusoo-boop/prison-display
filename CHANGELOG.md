@@ -1,3 +1,9 @@
+## 0.4.48 · Mando del iPhone rehecho
+
+- El mando tiene ahora cuatro pestañas, como una app. **Mando**: botón grande para poner la tele en negro o encenderla, reproducir/pausa, anterior y siguiente (YouTube en el navegador, Música, Spotify…), volumen del Mac con su barra y silencio, ajustes de imagen y brillo. **Ratón**: panel táctil (deslizar mueve el puntero, tocar hace clic, dos dedos desplazan y tocar con dos dedos es clic derecho), clic, doble clic y clic derecho, teclado para escribir en el Mac y teclas Espacio, Intro, Borrar, Esc, Tab, flechas y pantalla completa. **Imagen**: los ajustes y los seis deslizadores (brillo, contraste, color, nitidez, gamma, temperatura) con imagen original. **Tele**: la señal, cuidar el plasma completo (mover la imagen, negro tras X minutos, bandas, duración de la limpieza) y empezar o detener la corrección.
+- Ya no parpadea ni pierde toques: los botones no se rehacen cada pocos segundos, solo cambian de estado. Recuerda la última pestaña y trae su propio icono para «Añadir a pantalla de inicio».
+- El ratón, el teclado y la reproducción usan el permiso de Accesibilidad del Mac (el mismo que el ratón compartido); si falta, el mando lo dice.
+
 ## 0.4.47 · La tele no vuelve a duplicar el iMac
 
 - Arreglado del todo: macOS podía volver a duplicar la pantalla del iMac con la tele en cualquier momento (no solo al arrancar), con la tele como principal y el iMac bajado a 1440 × 900. Ahora la corrección lo vigila cada segundo y con cada cambio de pantallas: lo deshace al momento, devuelve el iMac a su resolución como pantalla principal, coloca la tele como escritorio extendido a su derecha y hace que macOS recuerde esa colocación.

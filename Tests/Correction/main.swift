@@ -252,6 +252,10 @@ check(phoneState.code == 200 && ((try? JSONSerialization.jsonObject(with: phoneS
 let blackOrder = http("POST", "/orden", #"{"orden":"negro"}"#, cookie: phoneToken)
 check(blackOrder.code == 200 && phoneOrders == ["negro"] && ((try? JSONSerialization.jsonObject(with: blackOrder.body)) as? [String: Any])?["negro"] as? Bool == true, "la orden «negro» llega al Mac y vuelve el estado nuevo")
 check(http("POST", "/orden", #"{"orden":"negro"}"#, cookie: phoneToken, own: false).code == 400 && phoneOrders.count == 1, "una orden sin la cabecera propia no se cumple")
+let moveOrder = http("POST", "/orden", #"{"orden":"raton","valor":"12,-5"}"#, cookie: phoneToken)
+check(moveOrder.code == 200 && phoneOrders.last == "raton" && ((try? JSONSerialization.jsonObject(with: moveOrder.body)) as? [String: Any])?["activa"] == nil, "mover el ratón responde enseguida, sin todo el estado")
+let pageText = String(decoding: home.body, as: UTF8.self)
+check(["data-tab=\"raton\"", "id=\"pad\"", "data-media=\"play\"", "data-vol=\"+\"", "id=\"deslizadores\"", "id=\"orbita\"", "apple-touch-icon"].allSatisfy { pageText.contains($0) }, "la página trae mando, ratón, imagen y tele")
 for _ in 0..<5 { _ = http("POST", "/entrar", #"{"codigo":"\#(wrongPin)"}"#) }
 check(http("POST", "/entrar", #"{"codigo":"\#(phone.pin)"}"#).code == 429, "tras 5 códigos equivocados hay que esperar un minuto")
 phone.newPin()

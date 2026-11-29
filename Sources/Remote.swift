@@ -2,6 +2,8 @@
 import AppKit
 import CoreImage
 import SystemConfiguration
+import AudioToolbox
+import CoreAudio
 #if !LEGACY
 import Network
 #endif
@@ -108,6 +110,10 @@ final class PhoneRemote {
     // Main thread: what the phone shows, and what it asks (a message back when it cannot be done).
     var status: () -> [String: Any] = { [:] }
     var perform: (String, String?) -> String? = { _, _ in nil }
+    // Orders sent many times a second (pointer, keys): answered without the whole state.
+    static let lightOrders: Set<String> = ["raton", "rueda", "clic", "tecla", "texto", "media"]
+    // The app's icon for the phone's home screen (PNG), when there is one.
+    var icon: Data?
     private(set) var running = false
     private(set) var problem: String?
     private var listener: NWListener?
@@ -203,6 +209,8 @@ final class PhoneRemote {
         case ("GET", "/"):
             reply(exchange, PhoneRemoteHTTP.response(200, type: "text/html; charset=utf-8", Data(PhoneRemotePage.html.utf8),
                                                     extra: ["Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"]))
+        case ("GET", "/icono.png"):
+            if let icon = icon { reply(exchange, PhoneRemoteHTTP.response(200, type: "image/png", icon)) } else { reply(exchange, PhoneRemoteHTTP.json(404, ["error": "No existe."])) }
         case ("POST", "/entrar"):
             guard own else { reply(exchange, PhoneRemoteHTTP.json(403, ["error": "Petición no válida."])); return }
             let who = exchange.remote.map(String.init).joined(separator: "."), now = Date()
@@ -224,9 +232,10 @@ final class PhoneRemote {
                 }
                 order = asked; value = body["valor"] as? String
             }
+            let light = order.map { Self.lightOrders.contains($0) } ?? false
             DispatchQueue.main.async {
                 let message = order.flatMap { self.perform($0, value) }
-                var state = self.status()
+                var state: [String: Any] = light ? [:] : self.status()
                 if let message = message { state["aviso"] = message }
                 self.queue.async { self.reply(exchange, PhoneRemoteHTTP.json(200, state)) }
             }
@@ -266,6 +275,17 @@ final class PhoneRemote {
 }
 
 extension PhoneRemote {
+    // The app's icon on a dark square, for «Añadir a pantalla de inicio». Main thread.
+    static func makeIcon() -> Data? {
+        guard let image = NSApp?.applicationIconImage,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 180, pixelsHigh: 180, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = context
+        NSColor(calibratedRed: 0.06, green: 0.067, blue: 0.083, alpha: 1).setFill(); NSRect(x: 0, y: 0, width: 180, height: 180).fill()
+        image.draw(in: NSRect(x: 14, y: 14, width: 152, height: 152))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
+    }
     // The page address as a QR code, for the iPhone's camera.
     static func qr(_ text: String, size: CGFloat) -> NSImage? {
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
@@ -279,64 +299,260 @@ extension PhoneRemote {
     }
 }
 
+// What the phone does on this Mac: pointer, keys, media keys (they need the
+// Accessibility permission, like the shared mouse) and the sound volume.
+enum PhoneControls {
+    static var allowed: Bool { AXIsProcessTrusted() }
+    static let missing = "Falta el permiso de Accesibilidad para PRISON DISPLAY en este Mac (Ajustes → Privacidad y seguridad → Accesibilidad)."
+    private static func post(_ event: CGEvent?) { event?.post(tap: .cghidEventTap) }
+    static func move(dx: Double, dy: Double) {
+        guard let p = CGEvent(source: nil)?.location else { return }
+        let all = CorrectionDisplays.online().reduce(CGRect.null) { $0.union(CGDisplayBounds($1)) }
+        guard !all.isNull else { return }
+        let next = CGPoint(x: min(max(p.x + dx, all.minX), all.maxX - 1), y: min(max(p.y + dy, all.minY), all.maxY - 1))
+        post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: next, mouseButton: .left))
+    }
+    static func click(_ kind: String) {
+        guard let p = CGEvent(source: nil)?.location else { return }
+        let right = kind == "derecho"
+        let types: [CGEventType] = right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
+        for count in 1...(kind == "doble" ? 2 : 1) {
+            for type in types {
+                let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: right ? .right : .left)
+                event?.setIntegerValueField(.mouseEventClickState, value: Int64(count)); post(event)
+            }
+        }
+    }
+    static func scroll(_ amount: Int32) { post(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: amount, wheel2: 0, wheel3: 0)) }
+    static let keys: [String: CGKeyCode] = ["intro": 36, "espacio": 49, "borrar": 51, "esc": 53, "tab": 48, "izquierda": 123, "derecha": 124, "abajo": 125, "arriba": 126, "f": 3]
+    static func key(_ name: String) -> Bool {
+        guard let code = keys[name] else { return false }
+        post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)); post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false))
+        return true
+    }
+    static func type(_ text: String) {
+        for character in text {
+            if character == "\n" { _ = key("intro"); continue }
+            let units = Array(String(character).utf16)
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+                event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units); post(event)
+            }
+        }
+    }
+    // Play/pause, next and previous, as the keys of a Mac keyboard (YouTube in
+    // the browser, Music, Spotify…).
+    static func media(_ name: String) -> Bool {
+        guard let key = ["play": 16, "siguiente": 17, "anterior": 18][name] else { return false }
+        for down in [true, false] {
+            let event = NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: down ? 0xa00 : 0xb00), timestamp: 0, windowNumber: 0, context: nil,
+                                           subtype: 8, data1: (key << 16) | ((down ? 0xa : 0xb) << 8), data2: -1)
+            post(event?.cgEvent)
+        }
+        return true
+    }
+}
+
+// The volume of this Mac's sound output (no permission needed).
+enum SystemVolume {
+    private static func output() -> AudioObjectID? {
+        var device = AudioObjectID(0), size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr, device != 0 else { return nil }
+        return device
+    }
+    // 'vmvc': the virtual main volume, the one the volume keys move.
+    private static var volumeAddress = AudioObjectPropertyAddress(mSelector: 0x766D7663, mScope: kAudioDevicePropertyScopeOutput, mElement: 0)
+    private static var muteAddress = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeOutput, mElement: 0)
+    static var level: Double? {
+        guard let device = output() else { return nil }
+        var value = Float32(0), size = UInt32(MemoryLayout<Float32>.size)
+        guard AudioHardwareServiceGetPropertyData(device, &volumeAddress, 0, nil, &size, &value) == noErr else { return nil }
+        return Double(value)
+    }
+    static func set(_ level: Double) {
+        guard let device = output() else { return }
+        var value = Float32(min(max(level, 0), 1))
+        _ = AudioHardwareServiceSetPropertyData(device, &volumeAddress, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
+    }
+    static var muted: Bool {
+        get {
+            guard let device = output() else { return false }
+            var value = UInt32(0), size = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(device, &muteAddress, 0, nil, &size, &value) == noErr && value != 0
+        }
+        set {
+            guard let device = output() else { return }
+            var value = UInt32(newValue ? 1 : 0)
+            _ = AudioObjectSetPropertyData(device, &muteAddress, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value)
+        }
+    }
+}
+
 // The page on the iPhone: Spanish, dark, big buttons, no outside files.
 enum PhoneRemotePage {
     static let html = """
     <!doctype html><html lang="es"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-    <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Mando TV">
-    <meta name="theme-color" content="#111318"><title>Mando de la tele</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Mando TV"><meta name="theme-color" content="#0f1115">
+    <link rel="apple-touch-icon" href="/icono.png"><title>Mando de la tele</title>
     <style>
-    :root{color-scheme:dark;--bg:#111318;--card:#1b1e25;--line:#2c313b;--text:#f2f3f5;--dim:#9aa1ad;--accent:#8f7cf6;--warn:#ffb057}
-    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-    body{margin:0;background:var(--bg);color:var(--text);font:17px -apple-system,system-ui,sans-serif;padding:calc(env(safe-area-inset-top) + 8px) 16px 28px}
-    h1{font-size:22px;margin:12px 0 4px}#estado{color:var(--dim);min-height:22px}#aviso{color:var(--warn);min-height:22px;margin:4px 0 6px}
-    section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:12px 0}
+    :root{color-scheme:dark;--bg:#0f1115;--card:#181b22;--card2:#22262f;--line:#2c313c;--text:#f3f4f6;--dim:#9aa1ad;--accent:#8f7cf6;--ok:#4cd08a;--warn:#ffb057;--red:#ff6b6b}
+    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+    html,body{margin:0;background:var(--bg);color:var(--text);font:16px -apple-system,system-ui,sans-serif;overscroll-behavior:none}
+    body{padding:calc(env(safe-area-inset-top) + 10px) 14px calc(env(safe-area-inset-bottom) + 86px)}
+    header{display:flex;align-items:center;gap:10px;margin:4px 2px 10px}
+    header h1{font-size:21px;margin:0;flex:1}
+    .pill{font-size:13px;font-weight:600;padding:6px 11px;border-radius:99px;background:var(--card2);color:var(--dim);white-space:nowrap}
+    .pill.ok{background:rgba(76,208,138,.16);color:var(--ok)}.pill.off{background:rgba(255,107,107,.14);color:var(--red)}.pill.warn{background:rgba(255,176,87,.14);color:var(--warn)}
+    #aviso{color:var(--warn);margin:0 2px 10px;font-size:14px;line-height:1.35}#aviso:empty{display:none}
+    section{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px;margin:0 0 12px}
     h2{font-size:12px;letter-spacing:.08em;color:var(--dim);margin:0 0 10px;text-transform:uppercase;font-weight:600}
-    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
-    button{font:inherit;color:var(--text);background:#262a33;border:1px solid var(--line);border-radius:12px;padding:12px 10px;min-height:52px;width:100%}
+    button{font:inherit;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:15px;min-height:52px;padding:10px;width:100%;display:flex;align-items:center;justify-content:center;gap:8px;transition:transform .08s,background .15s}
+    button:active{transform:scale(.95);background:#2c313c}
     button.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
-    button.big{font-size:21px;font-weight:600;min-height:76px}
-    button:disabled{opacity:.4}
-    .row{display:flex;gap:8px;align-items:center;margin-top:10px}.row span{flex:1;text-align:center;font-variant-numeric:tabular-nums}.row button{width:76px;font-size:24px}
-    input{font:inherit;font-size:30px;letter-spacing:.3em;text-align:center;width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:#0c0e12;color:var(--text);margin-bottom:12px}
-    p{color:var(--dim);margin:0 0 12px}[hidden]{display:none!important}
+    button:disabled{opacity:.35}
+    svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+    .row{display:flex;gap:10px}.row>*{flex:1}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px}
+    .chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:0 14px}.chips::-webkit-scrollbar{display:none}
+    .chips button{width:auto;white-space:nowrap;min-height:44px;padding:8px 15px;border-radius:99px;flex:none}
+    .power{width:104px;height:104px;border-radius:50%;margin:6px auto 8px;min-height:0;background:rgba(255,107,107,.12);border:2px solid rgba(255,107,107,.45);color:var(--red)}
+    .power.on{background:rgba(76,208,138,.14);border-color:rgba(76,208,138,.6);color:var(--ok)}
+    .power svg{width:44px;height:44px;stroke-width:2.4}
+    .center{text-align:center;color:var(--dim);font-size:14px}
+    .big{min-height:68px}.big svg{width:34px;height:34px}
+    .vol{display:flex;align-items:center;gap:10px}.vol button{width:68px;flex:none}
+    .bar{flex:1;height:12px;border-radius:99px;background:var(--card2);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
+    .slider{margin:6px 0 14px}.slider label{display:flex;justify-content:space-between;color:var(--dim);font-size:14px;margin-bottom:4px}.slider b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+    input[type=range]{width:100%;accent-color:var(--accent);height:32px;margin:0}
+    #pad{height:min(50vh,380px);border-radius:20px;background:radial-gradient(circle at 50% 40%,#1d212a,#14171d);border:1px solid var(--line);touch-action:none;display:flex;align-items:flex-end;justify-content:center;color:#5f6675;font-size:13px;padding:12px;text-align:center}
+    #pad.toca{border-color:var(--accent)}
+    input[type=text],input[inputmode]{font:inherit;width:100%;padding:13px;border-radius:15px;border:1px solid var(--line);background:#0b0d11;color:var(--text);-webkit-user-select:text;user-select:text}
+    select{font:inherit;padding:11px 12px;border-radius:13px;border:1px solid var(--line);background:var(--card2);color:var(--text);min-width:150px}
+    .field{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:4px 0 12px}.field span{color:var(--text)}
+    .switch{width:58px;height:34px;border-radius:99px;background:var(--card2);border:1px solid var(--line);position:relative;flex:none;min-height:0;padding:0}
+    .switch:after{content:'';position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#9aa1ad;transition:left .15s}
+    .switch.on{background:var(--accent);border-color:var(--accent)}.switch.on:after{left:27px;background:#fff}
+    nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(15,17,21,.92);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:6px 6px calc(env(safe-area-inset-bottom) + 4px)}
+    nav button{background:none;border:none;flex-direction:column;gap:3px;font-size:11px;color:var(--dim);min-height:52px;padding:4px;border-radius:12px}
+    nav button.on{background:none;color:var(--accent);font-weight:600}nav svg{width:25px;height:25px}
+    .page{display:none}.page.on{display:block}
+    #codigo{font-size:30px;letter-spacing:.3em;text-align:center;margin-bottom:12px}
+    p{color:var(--dim);margin:0 0 12px;line-height:1.4}.nota{font-size:13px;margin:10px 2px 0}[hidden]{display:none!important}
     </style></head><body>
-    <h1>Mando de la tele</h1><div id="estado">Conectando…</div><div id="aviso"></div>
-    <section id="entrar" hidden><h2>Código</h2><p>Escribe el código de 6 cifras que sale en el Mac: PRISON DISPLAY → Corregir monitor → Mando en el iPhone.</p>
-    <input id="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000"><button class="big" id="entrarBoton">Entrar</button></section>
-    <div id="mando" hidden>
-    <section><button class="big" id="negro">Apagar (negro)</button></section>
-    <section><h2>Imagen</h2><div class="grid" id="ajustes"></div>
-    <div class="row"><button data-o="brillo" data-v="-1">−</button><span id="brillo">Brillo</span><button data-o="brillo" data-v="+1">+</button></div></section>
+    <header><h1>Mando de la tele</h1><span class="pill" id="estado">Conectando…</span></header>
+    <div id="aviso"></div>
+    <section id="entrar" hidden><h2>Código</h2><p>Escribe el código de 6 cifras que sale en el Mac: PRISON DISPLAY → Corregir monitor → Mando en el iPhone, o en el icono de arriba.</p>
+    <input id="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000"><button class="big on" id="entrarBoton">Entrar</button></section>
+    <main id="mando" hidden>
+    <div class="page" id="p-mando">
+    <section><button class="power" id="negro" aria-label="Encender o apagar la tele"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.6 6.6a7.5 7.5 0 1 0 10.8 0"/></svg></button><div class="center" id="negroTexto"></div></section>
+    <section><h2>Reproducción</h2><div class="row">
+    <button class="big" data-media="anterior" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg></button>
+    <button class="big" data-media="play" aria-label="Reproducir o pausar"><svg viewBox="0 0 24 24"><path d="M4 5l8 7-8 7z" fill="currentColor"/><path d="M16 5v14M20 5v14"/></svg></button>
+    <button class="big" data-media="siguiente" aria-label="Siguiente"><svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/></svg></button></div></section>
+    <section><h2>Volumen del Mac</h2><div class="vol">
+    <button data-vol="-" aria-label="Bajar volumen"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="bar"><i id="volBar"></i></div>
+    <button data-vol="+" aria-label="Subir volumen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+    <div class="row" style="margin-top:10px"><button id="silencio"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l4 6M21 9l-4 6"/></svg><span>Silenciar</span></button></div></section>
+    <section><h2>Imagen</h2><div class="chips" id="ajustes"></div>
+    <div class="vol" style="margin-top:12px"><button data-brillo="-1" aria-label="Menos brillo"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="center" style="flex:1;color:var(--text)" id="brilloTexto">Brillo</div><button data-brillo="+1" aria-label="Más brillo"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div></section>
+    </div>
+    <div class="page" id="p-raton">
+    <section><div id="pad">Desliza para mover · toca para hacer clic · dos dedos: desplazar, y tocar con dos dedos: clic derecho</div>
+    <div class="row" style="margin-top:10px"><button data-clic="izquierdo">Clic</button><button data-clic="doble">Doble clic</button><button data-clic="derecho">Clic derecho</button></div></section>
+    <section><h2>Teclado</h2><div class="row"><input type="text" id="texto" placeholder="Escribe aquí" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button style="flex:none;width:96px" id="enviarTexto" class="on">Enviar</button></div>
+    <div class="grid" style="margin-top:10px"><button data-tecla="espacio">Espacio</button><button data-tecla="intro">Intro</button><button data-tecla="borrar">Borrar</button><button data-tecla="esc">Esc</button><button data-tecla="tab">Tab</button><button data-tecla="f">Pantalla completa</button></div>
+    <div class="row" style="margin-top:8px"><button data-tecla="izquierda" aria-label="Izquierda">←</button><button data-tecla="arriba" aria-label="Arriba">↑</button><button data-tecla="abajo" aria-label="Abajo">↓</button><button data-tecla="derecha" aria-label="Derecha">→</button></div>
+    <p class="nota">«Pantalla completa» pulsa la F: en YouTube y la mayoría de vídeos pone o quita la pantalla completa.</p></section>
+    </div>
+    <div class="page" id="p-imagen">
+    <section><h2>Ajuste</h2><div class="chips" id="ajustes2"></div></section>
+    <section id="deslizadores"></section>
+    <section><button id="original">Imagen original</button></section>
+    </div>
+    <div class="page" id="p-tele">
     <section><h2>Señal a la tele</h2><div class="grid" id="senales"></div></section>
-    <section><h2>Pantalla de plasma</h2><button id="limpiar">Limpiar marcas (15 min)</button></section>
+    <section><h2>Cuidar el plasma</h2>
+    <div class="field"><span>Mover la imagen poco a poco</span><button class="switch" id="orbita" aria-label="Mover la imagen poco a poco"></button></div>
+    <div class="field"><span>Negro si no cambia en</span><select id="negroTras"></select></div>
+    <div class="field"><span>Bandas de los lados</span><select id="bandas"></select></div>
+    <div class="field"><span>Duración de la limpieza</span><select id="limpiarMin"></select></div>
+    <button id="limpiar">Limpiar marcas</button></section>
     <section><h2>Corrección</h2><button id="correccion">…</button></section>
     </div>
+    </main>
+    <nav id="nav" hidden>
+    <button data-tab="mando"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="8" r="2"/><path d="M10 14h4M10 17h4"/></svg>Mando</button>
+    <button data-tab="raton"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/></svg>Ratón</button>
+    <button data-tab="imagen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Imagen</button>
+    <button data-tab="tele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8"/></svg>Tele</button>
+    </nav>
     <script>
-    const $=id=>document.getElementById(id);let s=null,ocupado=false;
+    const $=id=>document.getElementById(id);let s=null,firma='',arrastrando=null;
     async function pedir(url,metodo,cuerpo){const r=await fetch(url,{method:metodo,headers:{'X-Prison':'1','Content-Type':'application/json'},body:cuerpo?JSON.stringify(cuerpo):undefined,cache:'no-store'});let j={};try{j=await r.json()}catch(e){}return[r.status,j]}
-    function boton(texto,activo,accion){const b=document.createElement('button');b.textContent=texto;if(activo)b.className='on';b.onclick=accion;return b}
-    function pinta(j){s=j;$('entrar').hidden=true;$('mando').hidden=false;
-    $('estado').textContent=!j.activa?'Corrección parada: la tele no recibe la imagen corregida.':j.limpiando?'Limpiando marcas: quedan '+j.limpiando+' min.':j.negro?'Tele en negro.':'Tele encendida · '+(j.monitor||'');
-    $('aviso').textContent=j.aviso||'';
-    $('negro').textContent=j.negro?'Encender la imagen':'Apagar (negro)';$('negro').className=j.negro?'big on':'big';
-    const a=$('ajustes');a.innerHTML='';(j.ajustes||[]).forEach((n,i)=>a.appendChild(boton(n,i===j.ajuste,()=>orden('ajuste',String(i)))));
-    $('brillo').textContent='Brillo '+(j.brillo>0?'+':'')+(j.brillo||0);
-    const g=$('senales');g.innerHTML='';(j.senales||[]).forEach(n=>g.appendChild(boton(n,n===j.senal,()=>orden('senal',n))));
-    $('limpiar').textContent=j.limpiando?'Parar la limpieza':'Limpiar marcas (15 min)';
-    $('correccion').textContent=j.activa?'Detener la corrección':'Empezar la corrección';
-    $('negro').disabled=!j.activa;$('limpiar').disabled=!j.activa}
-    function sinConexion(){$('estado').textContent='Sin conexión con el Mac.'}
-    async function estado(){const[c,j]=await pedir('/estado','GET');if(c===401){$('mando').hidden=true;$('entrar').hidden=false;$('estado').textContent='Hace falta el código.';return}if(c===200)pinta(j)}
-    async function orden(o,v){if(ocupado)return;ocupado=true;try{const[c,j]=await pedir('/orden','POST',{orden:o,valor:v||null});ocupado=false;if(c===401)return estado();if(c===200)pinta(j)}catch(e){sinConexion()}finally{ocupado=false}}
-    $('entrarBoton').onclick=async()=>{try{const[c,j]=await pedir('/entrar','POST',{codigo:$('codigo').value});if(c===200){$('codigo').value='';$('aviso').textContent='';estado()}else $('aviso').textContent=j.error||'No se pudo entrar.'}catch(e){sinConexion()}};
+    function aviso(t){$('aviso').textContent=t||''}
+    function sinConexion(){const e=$('estado');e.textContent='Sin conexión';e.className='pill off'}
+    function boton(texto,accion){const b=document.createElement('button');b.textContent=texto;b.onclick=accion;return b}
+    function opcion(valor,texto){const o=document.createElement('option');o.value=valor;o.textContent=texto;return o}
+    const deslizadores=[['brillo','Brillo',-50,50],['contraste','Contraste',50,150],['color','Color',0,200],['nitidez','Nitidez',-100,100],['gamma','Gamma (sombras)',60,160],['temperatura','Temperatura',-100,100]];
+    function textoValor(k,v){v=+v;if(k==='gamma')return(v/100).toFixed(2).replace('.',',');if(k==='temperatura')return v===0?'Neutra':(v<0?'Cálida '+(-v):'Fría '+v);if(k==='contraste'||k==='color')return v+' %';return(v>0?'+':'')+v}
+    function montaDeslizadores(){const c=$('deslizadores');c.innerHTML='<h2>Ajustes finos</h2>';for(const[k,n,a,b]of deslizadores){const d=document.createElement('div');d.className='slider';d.innerHTML='<label>'+n+'<b id="v-'+k+'"></b></label><input type="range" min="'+a+'" max="'+b+'" step="1" id="r-'+k+'">';c.appendChild(d);const r=d.querySelector('input');let t=null;
+    r.addEventListener('input',()=>{arrastrando=k;$('v-'+k).textContent=textoValor(k,r.value);if(!t)t=setTimeout(()=>{t=null;rapido('imagen',k+':'+r.value)},160)});
+    r.addEventListener('change',()=>{arrastrando=null;orden('imagen',k+':'+r.value)})}}
+    function pinta(j){s=j;$('entrar').hidden=true;$('mando').hidden=false;$('nav').hidden=false;
+    const e=$('estado');if(!j.activa){e.textContent='Corrección parada';e.className='pill warn'}else if(j.limpiando){e.textContent='Limpiando · '+j.limpiando+' min';e.className='pill warn'}else if(j.negro){e.textContent='Tele en negro';e.className='pill off'}else{e.textContent='Tele encendida';e.className='pill ok'}
+    aviso(j.aviso||(j.permisoTeclado===false?'Para el ratón, el teclado y la reproducción falta el permiso de Accesibilidad para PRISON DISPLAY en el Mac.':''));
+    $('negro').className='power'+(j.negro?'':' on');$('negro').disabled=!j.activa;$('negroTexto').textContent=!j.activa?'Empieza la corrección para usarlo':(j.negro?'Tele en negro · toca para encenderla':'Tele encendida · toca para ponerla en negro');
+    const f=JSON.stringify([j.ajustes,j.senales,j.opcionesNegro,j.opcionesBandas,j.limpiezas]);
+    if(f!==firma){firma=f;
+    for(const id of['ajustes','ajustes2']){const a=$(id);a.innerHTML='';(j.ajustes||[]).forEach((n,i)=>a.appendChild(boton(n.replace(' (sin cambios)',''),()=>orden('ajuste',String(i)))))}
+    const g=$('senales');g.innerHTML='';(j.senales||[]).forEach(n=>g.appendChild(boton(n,()=>orden('senal',n))));
+    const nt=$('negroTras');nt.innerHTML='';(j.opcionesNegro||[]).forEach(([n,m])=>nt.appendChild(opcion(m,n)));
+    const bd=$('bandas');bd.innerHTML='';(j.opcionesBandas||[]).forEach((n,i)=>bd.appendChild(opcion(i,n)));
+    const lm=$('limpiarMin');lm.innerHTML='';(j.limpiezas||[]).forEach(m=>lm.appendChild(opcion(m,m+' minutos')));lm.value='15'}
+    for(const id of['ajustes','ajustes2'])[...$(id).children].forEach((b,i)=>b.className=i===j.ajuste?'on':'');
+    [...$('senales').children].forEach(b=>b.className=b.textContent===j.senal?'on':'');
+    const im=j.imagen||{};$('brilloTexto').textContent='Brillo '+textoValor('brillo',im.brillo||0);
+    for(const[k]of deslizadores){if(arrastrando===k||im[k]===undefined)continue;$('r-'+k).value=im[k];$('v-'+k).textContent=textoValor(k,im[k])}
+    $('volBar').style.width=(j.volumen>=0?j.volumen:0)+'%';$('silencio').className=j.silencio?'on':'';$('silencio').querySelector('span').textContent=j.silencio?'Quitar el silencio':'Silenciar';
+    $('orbita').className='switch'+(j.orbita?' on':'');if(document.activeElement!==$('negroTras'))$('negroTras').value=String(j.negroTras);if(document.activeElement!==$('bandas'))$('bandas').value=String(j.bandas);
+    $('limpiar').textContent=j.limpiando?'Parar la limpieza':'Limpiar marcas';$('limpiar').disabled=!j.activa;
+    $('correccion').textContent=j.activa?'Detener la corrección':'Empezar la corrección';$('correccion').className=j.activa?'':'on'}
+    async function estado(){const[c,j]=await pedir('/estado','GET');if(c===401){$('mando').hidden=true;$('nav').hidden=true;$('entrar').hidden=false;const e=$('estado');e.textContent='Falta el código';e.className='pill warn';return}if(c===200)pinta(j)}
+    async function orden(o,v){try{const[c,j]=await pedir('/orden','POST',{orden:o,valor:v==null?null:String(v)});if(c===401)return estado();if(c===200){if(j.activa!==undefined)pinta(j);else if(j.aviso)aviso(j.aviso)}}catch(e){sinConexion()}}
+    function rapido(o,v){pedir('/orden','POST',{orden:o,valor:String(v)}).then(([c,j])=>{if(c===401)return estado();if(j&&j.aviso)aviso(j.aviso)}).catch(sinConexion)}
+    const pad=$('pad');let ult=null,mov=0,ini=0,dedos=0,ac={x:0,y:0,r:0},tm=null;
+    function vacia(){tm=null;if(ac.x||ac.y){rapido('raton',Math.round(ac.x)+','+Math.round(ac.y));ac.x=0;ac.y=0}if(ac.r){rapido('rueda',Math.round(ac.r));ac.r=0}}
+    pad.addEventListener('touchstart',e=>{e.preventDefault();if(e.touches.length===1){mov=0;ini=Date.now();dedos=1}else dedos=Math.max(dedos,e.touches.length);const t=e.touches[0];ult={x:t.clientX,y:t.clientY};pad.className='toca'},{passive:false});
+    pad.addEventListener('touchmove',e=>{e.preventDefault();const t=e.touches[0];const dx=t.clientX-ult.x,dy=t.clientY-ult.y;ult={x:t.clientX,y:t.clientY};mov+=Math.abs(dx)+Math.abs(dy);
+    if(e.touches.length>1){ac.r+=dy*2}else{const v=Math.hypot(dx,dy),k=v>14?3.4:(v>6?2.3:1.4);ac.x+=dx*k;ac.y+=dy*k}if(!tm)tm=setTimeout(vacia,35)},{passive:false});
+    pad.addEventListener('touchend',e=>{e.preventDefault();if(e.touches.length===0){pad.className='';if(mov<10&&Date.now()-ini<350)rapido('clic',dedos>1?'derecho':'izquierdo');dedos=0}},{passive:false});
+    function pestana(t){for(const b of document.querySelectorAll('nav button'))b.className=b.dataset.tab===t?'on':'';for(const p of document.querySelectorAll('.page'))p.className='page'+(p.id==='p-'+t?' on':'');try{localStorage.setItem('pestana',t)}catch(e){}}
+    for(const b of document.querySelectorAll('nav button'))b.onclick=()=>pestana(b.dataset.tab);
+    let guardada='mando';try{guardada=localStorage.getItem('pestana')||'mando'}catch(e){}pestana(guardada);
+    $('entrarBoton').onclick=async()=>{try{const[c,j]=await pedir('/entrar','POST',{codigo:$('codigo').value});if(c===200){$('codigo').value='';aviso('');estado()}else aviso(j.error||'No se pudo entrar.')}catch(e){sinConexion()}};
     $('negro').onclick=()=>orden(s&&s.negro?'encender':'negro');
-    $('limpiar').onclick=()=>orden(s&&s.limpiando?'parar':'limpiar');
+    for(const b of document.querySelectorAll('[data-media]'))b.onclick=()=>rapido('media',b.dataset.media);
+    for(const b of document.querySelectorAll('[data-vol]'))b.onclick=()=>orden('volumen',b.dataset.vol);
+    $('silencio').onclick=()=>orden('silencio','');
+    for(const b of document.querySelectorAll('[data-brillo]'))b.onclick=()=>orden('brillo',b.dataset.brillo);
+    for(const b of document.querySelectorAll('[data-clic]'))b.onclick=()=>rapido('clic',b.dataset.clic);
+    for(const b of document.querySelectorAll('[data-tecla]'))b.onclick=()=>rapido('tecla',b.dataset.tecla);
+    $('enviarTexto').onclick=()=>{const t=$('texto').value;if(t){rapido('texto',t);$('texto').value=''}};
+    $('texto').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('enviarTexto').onclick()}});
+    $('original').onclick=()=>orden('original','');
+    $('orbita').onclick=()=>orden('orbita',s&&s.orbita?'no':'si');
+    $('negroTras').onchange=()=>orden('negroTras',$('negroTras').value);
+    $('bandas').onchange=()=>orden('bandas',$('bandas').value);
+    $('limpiar').onclick=()=>orden(s&&s.limpiando?'parar':'limpiar',$('limpiarMin').value);
     $('correccion').onclick=()=>orden(s&&s.activa?'detener':'empezar');
-    for(const b of document.querySelectorAll('[data-o]'))b.onclick=()=>orden(b.dataset.o,b.dataset.v);
+    montaDeslizadores();
     estado().catch(sinConexion);
-    setInterval(()=>{if(!document.hidden&&!ocupado)estado().catch(sinConexion)},3000);
+    setInterval(()=>{if(!document.hidden)estado().catch(sinConexion)},2500);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)estado().catch(sinConexion)});
     </script></body></html>
     """
 }
