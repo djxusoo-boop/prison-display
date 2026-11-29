@@ -1,3 +1,7 @@
+## 0.4.57 · Medir el ratón del mando
+
+- El registro del Mac anota, mientras se usa el ratón del mando, cuántos movimientos llegan cada 2 segundos, la espera más larga entre dos y cuántas imágenes recibe la tele; y cuándo se abre la línea directa. El mando dice debajo del panel si el ratón va por la conexión directa.
+
 ## 0.4.56 · Imagen con botones y pantalla completa que se quita
 
 - Ajustes finos de imagen con botones − y + en vez de deslizadores: cada toque es un punto, y dejándolo pulsado sigue subiendo o bajando.

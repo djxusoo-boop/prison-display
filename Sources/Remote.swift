@@ -308,6 +308,7 @@ final class PhoneRemote {
             let head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(PhoneRemoteHTTP.socketAccept(key))\r\n\r\n"
             exchange.socket = true; exchange.buffer = Data(); exchange.seen = Date()
             exchange.connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+            NSLog("PRISON ratón: línea directa abierta")
             readSocket(exchange); watchSocket(exchange)
         case ("GET", "/estado"), ("POST", "/orden"):
             guard authorized(request) else { reply(exchange, PhoneRemoteHTTP.json(401, ["error": "Escribe el código."])); return }
@@ -429,6 +430,15 @@ enum PhoneControls {
         owedX -= sx; owedY -= sy
         move(dx: sx, dy: sy)
     }
+    // Measured for the log: moves since the last look and the longest wait between two.
+    private static var moves = 0, maxGap = 0.0, lastMove: Date?
+    static func takeStats() -> (moves: Int, maxGap: Int) {
+        glideQueue.sync {
+            let out = (moves, Int(maxGap * 1000)); moves = 0; maxGap = 0
+            if let last = lastMove, Date().timeIntervalSince(last) > 0.5 { lastMove = nil }
+            return out
+        }
+    }
     private static func flush() { if owedX != 0 || owedY != 0 { move(dx: owedX, dy: owedY); owedX = 0; owedY = 0 } }
     static func perform(_ order: String, _ text: String) {
         glideQueue.async {
@@ -436,6 +446,9 @@ enum PhoneControls {
             case "raton":
                 let d = text.split(whereSeparator: { $0 == "," || $0 == " " }).compactMap { Double($0) }
                 guard d.count == 2, d.allSatisfy({ $0.isFinite && abs($0) <= 3000 }) else { return }
+                let now = Date()
+                if let last = lastMove { maxGap = max(maxGap, now.timeIntervalSince(last)) }
+                lastMove = now; moves += 1
                 owedX += d[0]; owedY += d[1]
                 if glider == nil {
                     let timer = DispatchSource.makeTimerSource(queue: glideQueue)
@@ -1069,7 +1082,7 @@ enum PhoneRemotePage {
     </div>
     <div class="page" id="p-raton">
     <section><div id="pad">Desliza para mover · toca para hacer clic · dos dedos: desplazar, y tocar con dos dedos: clic derecho</div>
-    <div class="row" style="margin-top:10px"><button data-clic="izquierdo">Clic</button><button data-clic="doble">Doble clic</button><button data-clic="derecho">Clic derecho</button></div></section>
+    <div class="row" style="margin-top:10px"><button data-clic="izquierdo">Clic</button><button data-clic="doble">Doble clic</button><button data-clic="derecho">Clic derecho</button></div><p class="nota" id="padEstado">Conectando el ratón…</p></section>
     <section><h2>Teclado</h2><div class="row"><input type="text" id="texto" placeholder="Escribe aquí" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button style="flex:none;width:96px" id="enviarTexto" class="on">Enviar</button></div>
     <div class="grid" style="margin-top:10px"><button data-tecla="espacio">Espacio</button><button data-tecla="intro">Intro</button><button data-tecla="borrar">Borrar</button><button data-tecla="esc">Esc</button><button data-tecla="tab">Tab</button><button data-tecla="f">Pantalla completa</button></div>
     <div class="row" style="margin-top:8px"><button data-tecla="izquierda" aria-label="Izquierda">←</button><button data-tecla="arriba" aria-label="Arriba">↑</button><button data-tecla="abajo" aria-label="Abajo">↓</button><button data-tecla="derecha" aria-label="Derecha">→</button></div>
@@ -1191,7 +1204,7 @@ enum PhoneRemotePage {
     const pad=$('pad');let ult=null,mov=0,ini=0,dedos=0,ac={x:0,y:0,r:0},tm=null;
     let ws=null,wsListo=false,wsIntentos=0;
     function abreWs(){if(ws||wsIntentos>5)return;try{ws=new WebSocket('ws://'+location.host+'/raton')}catch(e){ws=null;return}
-    ws.onopen=()=>{wsListo=true;wsIntentos=0};ws.onclose=()=>{ws=null;wsListo=false;wsIntentos++};ws.onerror=()=>{}}
+    ws.onopen=()=>{wsListo=true;wsIntentos=0;$('padEstado').textContent='Ratón: conexión directa ✓'};ws.onclose=()=>{ws=null;wsListo=false;wsIntentos++;$('padEstado').textContent='Ratón: sin conexión directa (va más lento)'};ws.onerror=()=>{}}
     function porWs(t){if(wsListo&&ws&&ws.readyState===1){ws.send(t);return true}abreWs();return false}
     let enVuelo=false;
     function vacia(){tm=null;

@@ -1405,6 +1405,13 @@ final class CorrectionPage: NSObject {
         remoteInfo.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
         remote.status = { [weak self] in self?.remoteStatus() ?? [:] }
         remote.perform = { [weak self] order, value in self?.remotePerform(order, value) }
+        var framesBefore = 0
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            let stats = PhoneControls.takeStats(), frames = self.engine.framesShown
+            if stats.moves > 0 { NSLog("PRISON ratón: %d movimientos en 2 s, espera máx %d ms, imágenes a la tele %d", stats.moves, stats.maxGap, frames - framesBefore) }
+            framesBefore = frames
+        }
         remote.pointer = { order, value in
             guard ["raton", "rueda", "clic"].contains(order), PhoneControls.allowed else { return false }
             PhoneControls.perform(order, value); return true
