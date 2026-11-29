@@ -1,3 +1,8 @@
+## 0.4.51 · Netflix desde el mando
+
+- La pestaña YouTube pasa a llamarse **Vídeo** y tiene arriba YouTube o Netflix. Con Netflix: título y capítulo, barra de tiempo, pausa, 10 segundos atrás y adelante (con el reproductor de Netflix, sin romperlo), siguiente capítulo, silencio, **Saltar intro**, buscar y abrir Netflix.
+- Botón **«Netflix en la tele»** (también en la pestaña Mando, junto a YouTube): si no hay Netflix abierto lo abre en el perfil de Chrome elegido (por defecto el principal), entra solo en el perfil de Netflix elegido (por defecto «Vanessa»), lleva la ventana al escritorio de la tele y la pone en pantalla completa. Los dos perfiles se cambian en la pestaña Vídeo y cada móvil recuerda los suyos.
+
 ## 0.4.50 · YouTube en la tele con un botón
 
 - Botón «YouTube en la tele» en el mando (pestañas Mando y YouTube): busca la pestaña de YouTube en Brave o Chrome (si no hay, abre una ventana con YouTube; si el navegador está cerrado, lo abre), lleva la ventana al escritorio de la tele y la pone en pantalla completa: el vídeo con la F de YouTube y, si no hay vídeo, la pantalla completa del navegador.

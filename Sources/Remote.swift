@@ -358,11 +358,70 @@ enum PhoneControls {
 // when the browser allows «JavaScript from Apple Events», drives the video
 // itself; otherwise it falls back to YouTube's keyboard shortcuts.
 enum BrowserVideo {
+    enum Site: String {
+        case youtube, netflix
+        var label: String { self == .youtube ? "YouTube" : "Netflix" }
+        var host: String { self == .youtube ? "youtube.com" : "netflix.com" }
+        var home: String { self == .youtube ? "https://www.youtube.com" : "https://www.netflix.com/browse" }
+        // Netflix is in Chrome; YouTube in whichever is open.
+        var browsers: [(String, String)] { self == .youtube ? BrowserVideo.browsers : BrowserVideo.browsers.reversed() }
+        func search(_ words: String) -> URL? {
+            var parts = URLComponents(string: self == .youtube ? "https://www.youtube.com/results" : "https://www.netflix.com/search")
+            parts?.queryItems = [URLQueryItem(name: self == .youtube ? "search_query" : "q", value: words)]
+            return parts?.url
+        }
+        var info: String {
+            switch self {
+            case .youtube: return "(function(){var v=document.querySelector('video');var o={t:document.title.replace(/^[(][0-9]+[)] /,'').replace(/ - YouTube$/,'')};if(v){o.p=v.paused;o.c=v.currentTime||0;o.d=isFinite(v.duration)?v.duration:0;o.r=v.playbackRate;o.m=v.muted}return JSON.stringify(o)})()"
+            case .netflix: return "(function(){var v=document.querySelector('video');var e=document.querySelector('[data-uia=video-title]');var t=e?[...e.childNodes].map(function(x){return x.textContent.trim()}).filter(Boolean).join(' · '):document.title;var o={t:t,intro:!!document.querySelector('[data-uia=player-skip-intro],[data-uia=player-skip-recap],[data-uia=player-skip-preplay]')};if(v){o.p=v.paused;o.c=v.currentTime||0;o.d=isFinite(v.duration)?v.duration:0;o.m=v.muted}return JSON.stringify(o)})()"
+            }
+        }
+        func action(_ name: String) -> String? {
+            let video = "var v=document.querySelector('video');"
+            if self == .netflix {
+                // Netflix's own player: changing the video's time directly breaks it.
+                let player = video + "var a=null;try{var vp=netflix.appContext.state.playerApp.getAPI().videoPlayer;var ids=vp.getAllPlayerSessionIds();a=vp.getVideoPlayerBySessionId(ids[ids.length-1])}catch(e){}"
+                switch name {
+                case "play": return player + "if(a){a.isPaused()?a.play():a.pause()}else if(v){v.paused?v.play():v.pause()}"
+                case "atras": return player + "if(a)a.seek(Math.max(0,a.getCurrentTime()-10000))"
+                case "adelante": return player + "if(a)a.seek(a.getCurrentTime()+10000)"
+                case "anterior": return player + "if(a)a.seek(0)"
+                case "siguiente": return "var b=document.querySelector('[data-uia=control-next],[data-uia=next-episode-seamless-button]');if(b)b.click()"
+                case "silencio": return player + "if(a)a.setMuted(!a.isMuted());else if(v)v.muted=!v.muted"
+                case "saltar": return "var b=document.querySelector('[data-uia=player-skip-intro],[data-uia=player-skip-recap],[data-uia=player-skip-preplay]');if(b)b.click()"
+                default:
+                    guard name.hasPrefix("ir:"), let f = Double(name.dropFirst(3)), f.isFinite, (0...1).contains(f) else { return nil }
+                    return player + "if(a)a.seek(Math.floor(a.getDuration()*\(f)))"
+                }
+            }
+            switch name {
+            case "play": return video + "if(v){v.paused?v.play():v.pause()}"
+            case "atras": return video + "if(v)v.currentTime=Math.max(0,v.currentTime-10)"
+            case "adelante": return video + "if(v)v.currentTime=v.currentTime+10"
+            case "siguiente": return "var b=document.querySelector('.ytp-next-button');if(b)b.click()"
+            case "anterior": return video + "if(v&&v.currentTime>3)v.currentTime=0;else history.back()"
+            case "silencio": return video + "if(v)v.muted=!v.muted"
+            case "subtitulos": return "var b=document.querySelector('.ytp-subtitles-button');if(b)b.click()"
+            case "lento": return video + "if(v)v.playbackRate=Math.max(0.25,v.playbackRate-0.25)"
+            case "rapido": return video + "if(v)v.playbackRate=Math.min(2,v.playbackRate+0.25)"
+            default:
+                guard name.hasPrefix("ir:"), let f = Double(name.dropFirst(3)), f.isFinite, (0...1).contains(f) else { return nil }
+                return video + "if(v&&isFinite(v.duration))v.currentTime=v.duration*\(f)"
+            }
+        }
+        // The site's own keys, for when the browser does not allow JavaScript.
+        var keys: [String: (CGKeyCode, Bool)] {
+            self == .youtube
+                ? ["play": (40, false), "atras": (38, false), "adelante": (37, false), "siguiente": (45, true), "anterior": (35, true),
+                   "silencio": (46, false), "subtitulos": (8, false), "lento": (43, true), "rapido": (47, true), "pantalla": (3, false)]
+                : ["play": (49, false), "atras": (123, false), "adelante": (124, false), "silencio": (46, false), "saltar": (1, false), "pantalla": (3, false)]
+        }
+    }
     static let browsers = [("com.brave.Browser", "Brave Browser"), ("com.google.Chrome", "Google Chrome")]
     struct Found { let app: NSRunningApplication; let name: String }
-    static func running() -> [Found] {
-        let found = browsers.compactMap { id, name in NSRunningApplication.runningApplications(withBundleIdentifier: id).first.map { Found(app: $0, name: name) } }
-        return found.sorted { $0.app.isActive && !$1.app.isActive }
+    static func running(_ site: Site) -> [Found] {
+        let found = site.browsers.compactMap { id, name in NSRunningApplication.runningApplications(withBundleIdentifier: id).first.map { Found(app: $0, name: name) } }
+        return found.enumerated().sorted { ($0.element.app.isActive ? 0 : 1, $0.offset) < ($1.element.app.isActive ? 0 : 1, $1.offset) }.map { $0.element }
     }
     static func quoted(_ text: String) -> String {
         "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
@@ -376,74 +435,50 @@ enum BrowserVideo {
         }
         return (result?.stringValue, nil)
     }
-    // Puts the YouTube tab in front of its window and the window in front.
-    // Answers "si" or "no".
-    private static func focusTab(_ name: String) -> String {
-        """
+    // Puts the site's tab in front of its window and the window in front,
+    // then runs the JavaScript (or answers "si"); "no" when there is no tab.
+    static func script(_ name: String, _ site: Site, javascript: String?) -> String {
+        let host = quoted(site.host)
+        let tail = javascript.map { "tell application \(quoted(name)) to return execute active tab of front window javascript \(quoted($0))" } ?? "return \"si\""
+        return """
         tell application \(quoted(name))
         if (count of windows) is 0 then return "no"
-        if URL of active tab of front window contains "youtube.com" then return "si"
+        if URL of active tab of front window contains \(host) then return my seguir()
         repeat with w in windows
         set i to 0
         repeat with t in tabs of w
         set i to i + 1
-        if URL of t contains "youtube.com" then
+        if URL of t contains \(host) then
         set active tab index of w to i
         set index of w to 1
-        return "si"
+        return my seguir()
         end if
         end repeat
         end repeat
         return "no"
         end tell
+        on seguir()
+        \(tail)
+        end seguir
         """
     }
-    static func script(_ name: String, javascript: String?, title: Bool = false) -> String {
-        var source = focusTab(name).replacingOccurrences(of: "return \"si\"", with: "return my seguir()")
-        let tab = "tell application \(quoted(name)) to return "
-        let tail = javascript.map { tab + "execute active tab of front window javascript \(quoted($0))" } ?? (title ? tab + "title of active tab of front window" : "return \"si\"")
-        source += "\non seguir()\n\(tail)\nend seguir"
-        return source
-    }
-    // Reads the YouTube tab without bringing it forward.
-    static func lookScript(_ name: String, javascript: String?) -> String {
-        let read = javascript.map { "execute t javascript \(quoted($0))" } ?? "title of t"
+    // Reads the site's tab without bringing it forward.
+    static func lookScript(_ name: String, _ site: Site, javascript: String?) -> String {
+        let read = javascript.map { "execute t javascript \(quoted($0))" } ?? "title of t", host = quoted(site.host)
         return """
         tell application \(quoted(name))
         if (count of windows) is 0 then return "no"
         set t to active tab of front window
-        if URL of t contains "youtube.com" then return \(read)
+        if URL of t contains \(host) then return \(read)
         repeat with w in windows
         repeat with t in tabs of w
-        if URL of t contains "youtube.com" then return \(read)
+        if URL of t contains \(host) then return \(read)
         end repeat
         end repeat
         return "no"
         end tell
         """
     }
-    static let info = "(function(){var v=document.querySelector('video');var o={t:document.title.replace(/^[(][0-9]+[)] /,'').replace(/ - YouTube$/,'')};if(v){o.p=v.paused;o.c=v.currentTime||0;o.d=isFinite(v.duration)?v.duration:0;o.r=v.playbackRate;o.m=v.muted}return JSON.stringify(o)})()"
-    static func action(_ name: String) -> String? {
-        let video = "var v=document.querySelector('video');"
-        switch name {
-        case "play": return video + "if(v){v.paused?v.play():v.pause()}"
-        case "atras": return video + "if(v)v.currentTime=Math.max(0,v.currentTime-10)"
-        case "adelante": return video + "if(v)v.currentTime=v.currentTime+10"
-        case "siguiente": return "var b=document.querySelector('.ytp-next-button');if(b)b.click()"
-        case "anterior": return video + "if(v&&v.currentTime>3)v.currentTime=0;else history.back()"
-        case "silencio": return video + "if(v)v.muted=!v.muted"
-        case "subtitulos": return "var b=document.querySelector('.ytp-subtitles-button');if(b)b.click()"
-        case "lento": return video + "if(v)v.playbackRate=Math.max(0.25,v.playbackRate-0.25)"
-        case "rapido": return video + "if(v)v.playbackRate=Math.min(2,v.playbackRate+0.25)"
-        case "normal": return video + "if(v)v.playbackRate=1"
-        default:
-            guard name.hasPrefix("ir:"), let f = Double(name.dropFirst(3)), f.isFinite, (0...1).contains(f) else { return nil }
-            return video + "if(v&&isFinite(v.duration))v.currentTime=v.duration*\(f)"
-        }
-    }
-    // YouTube's own keys, for when the browser does not allow JavaScript.
-    static let keys: [String: (CGKeyCode, Bool)] = ["play": (40, false), "atras": (38, false), "adelante": (37, false), "siguiente": (45, true), "anterior": (35, true),
-                                                    "silencio": (46, false), "subtitulos": (8, false), "lento": (43, true), "rapido": (47, true), "pantalla": (3, false)]
     // When the browser refused JavaScript, try it again a minute later (the
     // user may have just allowed it).
     private static var refusedAt: Date?
@@ -451,60 +486,86 @@ enum BrowserVideo {
         get { refusedAt.map { Date().timeIntervalSince($0) < 60 } ?? false }
         set { refusedAt = newValue ? Date() : nil }
     }
+    private static func press(_ app: NSRunningApplication, _ code: CGKeyCode, _ flags: CGEventFlags, after: Double) {
+        app.activate(options: [.activateIgnoringOtherApps])
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+                event?.flags = flags
+                event?.post(tap: .cghidEventTap)
+            }
+        }
+    }
     // Returns a message for the phone, or nil when it worked.
-    static func perform(_ name: String) -> String? {
-        if name == "abrir" { return open(URL(string: "https://www.youtube.com")!) }
+    static func perform(_ site: Site, _ name: String) -> String? {
+        if name == "abrir" { return open(site, URL(string: site.home)!) }
         if name.hasPrefix("buscar:") {
             let words = String(name.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !words.isEmpty, var parts = URLComponents(string: "https://www.youtube.com/results") else { return nil }
-            parts.queryItems = [URLQueryItem(name: "search_query", value: String(words.prefix(150)))]
-            return parts.url.map { open($0) } ?? nil
+            guard !words.isEmpty, let url = site.search(String(words.prefix(150))) else { return nil }
+            return open(site, url)
         }
-        let open = running()
-        guard !open.isEmpty else { return "Abre YouTube en Brave o en Chrome en el Mac." }
-        let js = name == "pantalla" ? nil : action(name)
-        if js == nil && keys[name] == nil { return "Orden desconocida." }
+        let open = running(site)
+        guard !open.isEmpty else { return "Abre \(site.label) en Brave o en Chrome en el Mac." }
+        let js = name == "pantalla" ? nil : site.action(name)
+        if js == nil && site.keys[name] == nil { return "Orden desconocida." }
         var chosen: Found?
         for browser in open {
             if let js = js, !javascriptOff {
-                let (answer, problem) = run(script(browser.name, javascript: js))
+                let (answer, problem) = run(script(browser.name, site, javascript: js))
                 if problem == "permiso" { return permission(browser.name) }
                 if answer == "no" { continue }
                 if problem == nil { return nil }
                 javascriptOff = true
             }
-            let (answer, problem) = run(script(browser.name, javascript: nil))
+            let (answer, problem) = run(script(browser.name, site, javascript: nil))
             if problem == "permiso" { return permission(browser.name) }
             if answer == "no" { continue }
             chosen = browser; break
         }
-        guard let browser = chosen else { return "No encuentro ninguna pestaña de YouTube en Brave ni en Chrome." }
-        guard let (code, shift) = keys[name] else { return nil }
+        guard let browser = chosen else { return "No encuentro ninguna pestaña de \(site.label) en Brave ni en Chrome." }
+        guard let (code, shift) = site.keys[name] else { return nil }
         guard PhoneControls.allowed else { return PhoneControls.missing }
-        browser.app.activate(options: [.activateIgnoringOtherApps])
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            for down in [true, false] {
-                let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
-                if shift { event?.flags = .maskShift }
-                event?.post(tap: .cghidEventTap)
-            }
-        }
+        press(browser.app, code, shift ? .maskShift : [], after: 0.25)
         return nil
     }
-    // «YouTube en la tele»: takes the YouTube tab (or opens one) to the given
-    // screen area and puts it in full screen there.
-    static func toScreen(_ area: CGRect, opened: Bool = false) -> String? {
-        let open = running()
-        if open.isEmpty {
-            guard !opened, let app = browsers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.0) }).first else {
-                return "No encuentro Brave ni Chrome en el Mac."
-            }
-            if #available(macOS 10.15, *) { NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) }
-            else { _ = try? NSWorkspace.shared.launchApplication(at: app, options: [], configuration: [:]) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { _ = toScreen(area, opened: true) }
-            return nil
+    // Chrome's people (profiles) on this Mac: [folder, name].
+    static func chromeProfiles() -> [[String]] {
+        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Google/Chrome/Local State")
+        guard let data = try? Data(contentsOf: file), let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let cache = (root["profile"] as? [String: Any])?["info_cache"] as? [String: [String: Any]] else { return [] }
+        return cache.keys.sorted { $0 == "Default" ? true : ($1 == "Default" ? false : $0.localizedStandardCompare($1) == .orderedAscending) }.map { key in
+            let entry = cache[key] ?? [:], name = entry["name"] as? String ?? key, account = entry["gaia_name"] as? String ?? ""
+            return [key, account.isEmpty || account == name ? name : "\(name) · \(account)"]
         }
-        let chosen = open.first { run(lookScript($0.name, javascript: nil)).0.map { $0 != "no" } ?? false } ?? open[0]
+    }
+    // «… en la tele»: takes the site's tab (or opens one, in the chosen Chrome
+    // person for Netflix) to the given screen area, picks the Netflix profile
+    // and puts it in full screen there.
+    static func toScreen(_ site: Site, _ area: CGRect, chromeProfile: String? = nil, netflixProfile: String? = nil, opened: Bool = false) -> String? {
+        let open = running(site)
+        let withTab = open.first { run(lookScript($0.name, site, javascript: nil)).0.map { $0 != "no" } ?? false }
+        if withTab == nil, !opened {
+            // Open a window in the right Chrome person, or start a browser.
+            let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome")
+            if let profile = chromeProfile, let chrome = chrome, chromeProfiles().contains(where: { $0[0] == profile }) {
+                let process = Process()
+                process.executableURL = chrome.appendingPathComponent("Contents/MacOS/Google Chrome")
+                process.arguments = ["--profile-directory=\(profile)", site.home]
+                do { try process.run() } catch { return "No se pudo abrir Chrome." }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { _ = toScreen(site, area, netflixProfile: netflixProfile, opened: true) }
+                return nil
+            }
+            if open.isEmpty {
+                guard let app = site.browsers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.0) }).first else {
+                    return "No encuentro Brave ni Chrome en el Mac."
+                }
+                if #available(macOS 10.15, *) { NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) }
+                else { _ = try? NSWorkspace.shared.launchApplication(at: app, options: [], configuration: [:]) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { _ = toScreen(site, area, netflixProfile: netflixProfile, opened: true) }
+                return nil
+            }
+        }
+        guard let chosen = withTab ?? running(site).first else { return "No encuentro Brave ni Chrome abiertos." }
         let box = "{\(Int(area.minX)), \(Int(area.minY)), \(Int(area.maxX)), \(Int(area.maxY))}"
         let (answer, problem) = run("""
             tell application \(quoted(chosen.name))
@@ -513,7 +574,7 @@ enum BrowserVideo {
             set i to 0
             repeat with t in tabs of w
             set i to i + 1
-            if URL of t contains "youtube.com" then
+            if URL of t contains \(quoted(site.host)) then
             set active tab index of w to i
             set wid to id of w
             exit repeat
@@ -523,7 +584,7 @@ enum BrowserVideo {
             end repeat
             if wid is missing value then
             set nueva to make new window
-            set URL of active tab of nueva to "https://www.youtube.com"
+            set URL of active tab of nueva to \(quoted(site.home))
             set wid to id of nueva
             end if
             set target to window id wid
@@ -536,30 +597,30 @@ enum BrowserVideo {
             end tell
             """)
         if problem == "permiso" { return permission(chosen.name) }
-        if let problem = problem { return "No se pudo llevar YouTube a la tele: \(problem)" }
+        if let problem = problem { return "No se pudo llevar \(site.label) a la tele: \(problem)" }
         guard PhoneControls.allowed else { return PhoneControls.missing }
         let watching = answer?.contains("/watch") ?? false
-        DispatchQueue.main.asyncAfter(deadline: .now() + (watching ? 1.2 : 2.5)) {
-            if watching, !javascriptOff, run(script(chosen.name, javascript: "document.fullscreenElement?'1':'0'")).0 == "1" { return }
-            chosen.app.activate(options: [.activateIgnoringOtherApps])
-            for down in [true, false] {
-                // On a video, YouTube's F; elsewhere the browser's full screen (Ctrl+Cmd+F).
-                let event = CGEvent(keyboardEventSource: nil, virtualKey: 3, keyDown: down)
-                if !watching { event?.flags = [.maskCommand, .maskControl] }
-                event?.post(tap: .cghidEventTap)
-            }
+        if site == .netflix, !watching, let wanted = netflixProfile?.filter({ $0.isLetter || $0.isNumber || $0 == " " }).prefix(40), !wanted.isEmpty {
+            // Netflix's «¿Quién está viendo?»: choose the profile by its name.
+            let pick = "(function(n){var l=[...document.querySelectorAll('.profile-name,[data-uia=profile-link] span,.profile-link span')];var e=l.find(function(x){return x.textContent.trim().toLowerCase()===n});if(e){(e.closest('a')||e).click();return '1'}return '0'})('\(wanted.lowercased())')"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { _ = run(script(chosen.name, site, javascript: pick)) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (watching ? 1.2 : 3)) {
+            if !javascriptOff, run(script(chosen.name, site, javascript: "document.fullscreenElement?'1':'0'")).0 == "1" { return }
+            // On a video, the site's F; elsewhere the browser's full screen (Ctrl+Cmd+F).
+            press(chosen.app, 3, watching ? [] : [.maskCommand, .maskControl], after: 0.2)
         }
         return nil
     }
     static func permission(_ name: String) -> String {
         "Falta el permiso para que PRISON DISPLAY controle \(name): en el Mac, Ajustes → Privacidad y seguridad → Automatización."
     }
-    private static func open(_ url: URL) -> String? {
-        if let browser = running().first {
+    private static func open(_ site: Site, _ url: URL) -> String? {
+        if let browser = running(site).first {
             let (_, problem) = run("""
                 tell application \(quoted(browser.name))
                 if (count of windows) is 0 then make new window
-                if URL of active tab of front window contains "youtube.com" then
+                if URL of active tab of front window contains \(quoted(site.host)) then
                 set URL of active tab of front window to \(quoted(url.absoluteString))
                 else
                 tell front window to make new tab with properties {URL:\(quoted(url.absoluteString))}
@@ -570,21 +631,23 @@ enum BrowserVideo {
             if problem == "permiso" { return permission(browser.name) }
             if problem == nil { return nil }
         }
-        let installed = browsers.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.0) }.first
+        let installed = site.browsers.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.0) }.first
         guard let app = installed else { NSWorkspace.shared.open(url); return nil }
         if #available(macOS 10.15, *) { NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) }
         else { _ = try? NSWorkspace.shared.open([url], withApplicationAt: app, options: [], configuration: [:]) }
         return nil
     }
-    // What the phone shows: browser, title, time… (nil when there is no tab).
-    static func status() -> [String: Any] {
-        let open = running()
-        guard let first = open.first else { return ["navegador": ""] }
-        var out: [String: Any] = ["navegador": first.name, "js": !javascriptOff, "pestana": false]
+    // What the phone shows: browser, title, time…
+    static func status(_ site: Site) -> [String: Any] {
+        var out: [String: Any] = ["sitio": site.rawValue, "navegador": "", "js": !javascriptOff, "pestana": false]
+        if site == .netflix { out["perfilesChrome"] = chromeProfiles() }
+        let open = running(site)
+        guard let first = open.first else { return out }
+        out["navegador"] = first.name
         var browser = first, answer: String?, problem: String?
         for candidate in open {
             browser = candidate; out["navegador"] = candidate.name
-            (answer, problem) = run(lookScript(candidate.name, javascript: javascriptOff ? nil : info))
+            (answer, problem) = run(lookScript(candidate.name, site, javascript: javascriptOff ? nil : site.info))
             if problem == "permiso" { out["aviso"] = permission(candidate.name); return out }
             if answer != "no" { break }
         }
@@ -592,7 +655,7 @@ enum BrowserVideo {
         out["pestana"] = true
         if problem != nil && !javascriptOff {
             javascriptOff = true; out["js"] = false
-            (answer, problem) = run(lookScript(browser.name, javascript: nil))
+            (answer, problem) = run(lookScript(browser.name, site, javascript: nil))
         }
         if javascriptOff, let title = answer { out["t"] = title.replacingOccurrences(of: " - YouTube", with: ""); return out }
         if let answer = answer, let data = answer.data(using: .utf8), let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
@@ -689,6 +752,7 @@ enum PhoneRemotePage {
     nav button{background:none;border:none;flex-direction:column;gap:3px;font-size:11px;color:var(--dim);min-height:52px;padding:4px;border-radius:12px}
     nav button.on{background:none;color:var(--accent);font-weight:600}nav svg{width:25px;height:25px}
     .page{display:none}.page.on{display:block}
+    body.nf .solo-yt,body:not(.nf) .solo-nf{display:none!important}
     .yttitulo{font-size:17px;font-weight:600;line-height:1.3;margin:0 2px 12px;min-height:22px}
     #ytBarra{height:14px;margin:4px 0 4px;cursor:pointer}.tiempos{display:flex;justify-content:space-between;color:var(--dim);font-size:13px;margin:0 2px 12px;font-variant-numeric:tabular-nums}
     #codigo{font-size:30px;letter-spacing:.3em;text-align:center;margin-bottom:12px}
@@ -701,7 +765,7 @@ enum PhoneRemotePage {
     <main id="mando" hidden>
     <div class="page" id="p-mando">
     <section><button class="power" id="negro" aria-label="Encender o apagar la tele"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.6 6.6a7.5 7.5 0 1 0 10.8 0"/></svg></button><div class="center" id="negroTexto"></div></section>
-    <section><button class="big" id="ytTele2"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>YouTube en la tele</button></section>
+    <section><h2>En la tele</h2><div class="row"><button class="big" data-tele="youtube"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>YouTube</button><button class="big" data-tele="netflix"><svg viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M7 3l10 18"/></svg>Netflix</button></div></section>
     <section><h2>Reproducción</h2><div class="row">
     <button class="big" data-media="anterior" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg></button>
     <button class="big" data-media="play" aria-label="Reproducir o pausar"><svg viewBox="0 0 24 24"><path d="M4 5l8 7-8 7z" fill="currentColor"/><path d="M16 5v14M20 5v14"/></svg></button>
@@ -727,16 +791,20 @@ enum PhoneRemotePage {
     <section><button id="original">Imagen original</button></section>
     </div>
     <div class="page" id="p-youtube">
-    <section><button class="big on" id="ytTele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8M10 9l5 2.5-5 2.5z"/></svg>YouTube en la tele</button></section>
+    <div class="chips" id="sitios" style="margin-bottom:12px"><button data-sitio="youtube">YouTube</button><button data-sitio="netflix">Netflix</button></div>
+    <section><button class="big on" id="ytTele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8M10 9l5 2.5-5 2.5z"/></svg><span id="ytTeleTexto">YouTube en la tele</span></button></section>
     <section><h2 id="ytNavegador">YouTube</h2><div class="yttitulo" id="ytTitulo">…</div>
     <div class="bar" id="ytBarra"><i id="ytProgreso"></i></div><div class="tiempos"><span id="ytAhora"></span><span id="ytTotal"></span></div>
     <div class="row"><button class="big" data-yt="atras" aria-label="Atrás 10 segundos"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>10</span></button>
     <button class="big on" data-yt="play" id="ytPlay" aria-label="Reproducir o pausar"><svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg></button>
     <button class="big" data-yt="adelante" aria-label="Adelante 10 segundos"><span>10</span><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button></div>
     <div class="row" style="margin-top:10px"><button data-yt="anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg>Anterior</button><button data-yt="siguiente">Siguiente<svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/></svg></button></div></section>
-    <section><h2>Vídeo</h2><div class="grid"><button data-yt="pantalla">Pantalla completa</button><button data-yt="silencio" id="ytSilencio">Silenciar vídeo</button><button data-yt="subtitulos">Subtítulos</button></div>
-    <div class="vol" style="margin-top:10px"><button data-yt="lento" aria-label="Más lento"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="center" style="flex:1;color:var(--text)" id="ytVelocidad">Velocidad</div><button data-yt="rapido" aria-label="Más rápido"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div></section>
-    <section><h2>Buscar en YouTube</h2><div class="row"><input type="text" id="ytBuscar" placeholder="Canción, vídeo, canal…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button style="flex:none;width:96px" id="ytBuscarBoton" class="on">Buscar</button></div>
+    <section><h2>Vídeo</h2><div class="grid"><button data-yt="pantalla">Pantalla completa</button><button data-yt="silencio" id="ytSilencio">Silenciar vídeo</button><button data-yt="subtitulos" class="solo-yt">Subtítulos</button><button data-yt="saltar" class="solo-nf">Saltar intro</button></div>
+    <div class="vol solo-yt" style="margin-top:10px"><button data-yt="lento" aria-label="Más lento"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="center" style="flex:1;color:var(--text)" id="ytVelocidad">Velocidad</div><button data-yt="rapido" aria-label="Más rápido"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div></section>
+    <section class="solo-nf"><h2>Netflix</h2><div class="field"><span>Perfil de Chrome</span><select id="perfilChrome"></select></div>
+    <div class="field"><span>Perfil de Netflix</span><input type="text" id="perfilNetflix" style="max-width:170px" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+    <p class="nota">«Netflix en la tele» abre Netflix en ese perfil de Chrome y entra solo en ese perfil de Netflix.</p></section>
+    <section><h2 id="buscarTitulo">Buscar en YouTube</h2><div class="row"><input type="text" id="ytBuscar" placeholder="Canción, vídeo, canal…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button style="flex:none;width:96px" id="ytBuscarBoton" class="on">Buscar</button></div>
     <button id="ytAbrir" style="margin-top:10px">Abrir YouTube</button><p class="nota" id="ytNota"></p></section>
     </div>
     <div class="page" id="p-tele">
@@ -755,11 +823,11 @@ enum PhoneRemotePage {
     <button data-tab="mando"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="8" r="2"/><path d="M10 14h4M10 17h4"/></svg>Mando</button>
     <button data-tab="raton"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/></svg>Ratón</button>
     <button data-tab="imagen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Imagen</button>
-    <button data-tab="youtube"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>YouTube</button>
+    <button data-tab="youtube"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>Vídeo</button>
     <button data-tab="tele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8"/></svg>Tele</button>
     </nav>
     <script>
-    const $=id=>document.getElementById(id);let s=null,firma='',arrastrando=null;
+    const $=id=>document.getElementById(id);let s=null,firma='',arrastrando=null,sitio='youtube';
     async function pedir(url,metodo,cuerpo){const r=await fetch(url,{method:metodo,headers:{'X-Prison':'1','Content-Type':'application/json'},body:cuerpo?JSON.stringify(cuerpo):undefined,cache:'no-store'});let j={};try{j=await r.json()}catch(e){}return[r.status,j]}
     function aviso(t){$('aviso').textContent=t||''}
     function sinConexion(){const e=$('estado');e.textContent='Sin conexión';e.className='pill off'}
@@ -788,18 +856,20 @@ enum PhoneRemotePage {
     $('volBar').style.width=(j.volumen>=0?j.volumen:0)+'%';$('silencio').className=j.silencio?'on':'';$('silencio').querySelector('span').textContent=j.silencio?'Quitar el silencio':'Silenciar';
     $('orbita').className='switch'+(j.orbita?' on':'');if(document.activeElement!==$('negroTras'))$('negroTras').value=String(j.negroTras);if(document.activeElement!==$('bandas'))$('bandas').value=String(j.bandas);
     $('limpiar').textContent=j.limpiando?'Parar la limpieza':'Limpiar marcas';$('limpiar').disabled=!j.activa;
-    $('correccion').textContent=j.activa?'Detener la corrección':'Empezar la corrección';$('correccion').className=j.activa?'':'on';if(j.youtube)pintaYT(j.youtube)}
+    $('correccion').textContent=j.activa?'Detener la corrección':'Empezar la corrección';$('correccion').className=j.activa?'':'on';if(j.video&&j.video.sitio===sitio)pintaYT(j.video)}
     function hora(x){x=Math.max(0,Math.floor(x||0));const h=Math.floor(x/3600),m=Math.floor(x/60)%60,sg=x%60;return(h?h+':'+String(m).padStart(2,'0'):String(m))+':'+String(sg).padStart(2,'0')}
     let yt=null,ytDesde=0;
     function pintaYT(y){yt=y;ytDesde=Date.now();const hay=y.pestana===true;
-    $('ytNavegador').textContent=y.navegador?'YouTube · '+y.navegador:'YouTube';
-    $('ytTitulo').textContent=hay?(y.t||'YouTube'):(y.navegador?'No hay ninguna pestaña de YouTube abierta':'Brave y Chrome están cerrados');
+    const n=nombreSitio();$('ytNavegador').textContent=y.navegador?n+' · '+y.navegador:n;
+    $('ytTitulo').textContent=hay?(y.t||n):(y.navegador?'No hay ninguna pestaña de '+n+' abierta':'Brave y Chrome están cerrados');
+    if(y.perfilesChrome&&y.perfilesChrome.length&&$('perfilChrome').options.length!==y.perfilesChrome.length){const c=$('perfilChrome');c.innerHTML='';y.perfilesChrome.forEach(([d,m])=>c.appendChild(opcion(d,m)));c.value=perfilChrome()}
+    for(const b of document.querySelectorAll('[data-yt=saltar]'))b.className='solo-nf'+(y.intro?' on':'');
     for(const b of document.querySelectorAll('[data-yt]'))b.disabled=!hay;
     $('ytPlay').innerHTML=y.p===false?'<svg viewBox="0 0 24 24"><path d="M7 4v16M17 4v16"/></svg>':'<svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg>';
     $('ytSilencio').className=y.m?'on':'';$('ytSilencio').textContent=y.m?'Quitar el silencio':'Silenciar vídeo';
     $('ytVelocidad').textContent=y.r?'Velocidad '+String(y.r).replace('.',',')+'×':'Velocidad';
     $('ytBarra').style.visibility=y.d?'visible':'hidden';$('ytTotal').textContent=y.d?hora(y.d):'';ytReloj();
-    $('ytNota').textContent=y.aviso||(!y.navegador?'Abre YouTube en Brave o en Chrome en el Mac, o busca aquí y se abrirá.':(hay&&y.js===false?'Para ver el tiempo y manejar mejor el vídeo, en el Mac: '+y.navegador+' → menú Ver → Opciones para desarrolladores → «Permitir JavaScript de eventos de Apple». Mientras tanto el mando usa las teclas de YouTube.':''))}
+    $('ytNota').textContent=y.aviso||(!y.navegador?'Abre '+n+' en Brave o en Chrome en el Mac, o pulsa «'+n+' en la tele».':(hay&&y.js===false?'Para ver el tiempo y manejar mejor el vídeo, en el Mac: '+y.navegador+' → menú Ver → Opciones para desarrolladores → «Permitir JavaScript de eventos de Apple». Mientras tanto el mando usa las teclas de '+n+'.':''))}
     function ytReloj(){if(!yt||!yt.d){$('ytAhora').textContent='';return}const c=Math.min(yt.d,(yt.c||0)+(yt.p===false?(Date.now()-ytDesde)/1000*(yt.r||1):0));$('ytAhora').textContent=hora(c);$('ytProgreso').style.width=(c/yt.d*100)+'%'}
     setInterval(ytReloj,500);
     async function estado(){const[c,j]=await pedir('/estado','GET');if(c===401){$('mando').hidden=true;$('nav').hidden=true;$('entrar').hidden=false;const e=$('estado');e.textContent='Falta el código';e.className='pill warn';return}if(c===200)pinta(j)}
@@ -811,7 +881,7 @@ enum PhoneRemotePage {
     pad.addEventListener('touchmove',e=>{e.preventDefault();const t=e.touches[0];const dx=t.clientX-ult.x,dy=t.clientY-ult.y;ult={x:t.clientX,y:t.clientY};mov+=Math.abs(dx)+Math.abs(dy);
     if(e.touches.length>1){ac.r+=dy*2}else{const v=Math.hypot(dx,dy),k=v>14?3.4:(v>6?2.3:1.4);ac.x+=dx*k;ac.y+=dy*k}if(!tm)tm=setTimeout(vacia,35)},{passive:false});
     pad.addEventListener('touchend',e=>{e.preventDefault();if(e.touches.length===0){pad.className='';if(mov<10&&Date.now()-ini<350)rapido('clic',dedos>1?'derecho':'izquierdo');dedos=0}},{passive:false});
-    let actual='mando';function pestana(t){actual=t;if(t==='youtube')orden('youtube','estado');for(const b of document.querySelectorAll('nav button'))b.className=b.dataset.tab===t?'on':'';for(const p of document.querySelectorAll('.page'))p.className='page'+(p.id==='p-'+t?' on':'');try{localStorage.setItem('pestana',t)}catch(e){}}
+    let actual='mando';function pestana(t){actual=t;if(t==='youtube')orden(sitio,'estado');for(const b of document.querySelectorAll('nav button'))b.className=b.dataset.tab===t?'on':'';for(const p of document.querySelectorAll('.page'))p.className='page'+(p.id==='p-'+t?' on':'');try{localStorage.setItem('pestana',t)}catch(e){}}
     for(const b of document.querySelectorAll('nav button'))b.onclick=()=>pestana(b.dataset.tab);
     const tamanos=[['Normal',1],['Grande',1.18],['Muy grande',1.36],['Enorme',1.6]];let tam=1.18;
     function ponTamano(z){tam=z;document.documentElement.style.zoom=z;document.documentElement.style.setProperty('--z',z);try{localStorage.setItem('tamano',String(z))}catch(e){}
@@ -831,12 +901,27 @@ enum PhoneRemotePage {
     $('enviarTexto').onclick=()=>{const t=$('texto').value;if(t){rapido('texto',t);$('texto').value=''}};
     $('texto').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('enviarTexto').onclick()}});
     $('original').onclick=()=>orden('original','');
-    for(const b of document.querySelectorAll('[data-yt]'))b.onclick=()=>orden('youtube',b.dataset.yt);
-    $('ytBarra').onclick=e=>{const r=$('ytBarra').getBoundingClientRect();const f=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width));orden('youtube','ir:'+f.toFixed(4))};
-    $('ytBuscarBoton').onclick=()=>{const t=$('ytBuscar').value.trim();if(t){orden('youtube','buscar:'+t);$('ytBuscar').value='';$('ytBuscar').blur()}};
+    for(const b of document.querySelectorAll('[data-yt]'))b.onclick=()=>orden(sitio,b.dataset.yt);
+    $('ytBarra').onclick=e=>{const r=$('ytBarra').getBoundingClientRect();const f=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width));orden(sitio,'ir:'+f.toFixed(4))};
+    $('ytBuscarBoton').onclick=()=>{const t=$('ytBuscar').value.trim();if(t){orden(sitio,'buscar:'+t);$('ytBuscar').value='';$('ytBuscar').blur()}};
     $('ytBuscar').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('ytBuscarBoton').onclick()}});
-    $('ytAbrir').onclick=()=>orden('youtube','abrir');
-    $('ytTele').onclick=$('ytTele2').onclick=()=>orden('youtube','tele');
+    $('ytAbrir').onclick=()=>orden(sitio,'abrir');
+    function guardado(k,d){try{return localStorage.getItem(k)||d}catch(e){return d}}
+    function guarda(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+    function perfilChrome(){return guardado('perfilChrome','Default')}
+    function perfilNetflix(){return guardado('perfilNetflix','Vanessa')}
+    function enLaTele(x){orden(x,x==='netflix'?'tele|'+perfilChrome()+'|'+perfilNetflix():'tele')}
+    $('ytTele').onclick=()=>enLaTele(sitio);
+    for(const b of document.querySelectorAll('[data-tele]'))b.onclick=()=>enLaTele(b.dataset.tele);
+    $('perfilChrome').onchange=()=>guarda('perfilChrome',$('perfilChrome').value);
+    $('perfilNetflix').value=perfilNetflix();$('perfilNetflix').onchange=()=>guarda('perfilNetflix',$('perfilNetflix').value.trim()||'Vanessa');
+    function nombreSitio(){return sitio==='netflix'?'Netflix':'YouTube'}
+    function ponSitio(x){sitio=x==='netflix'?'netflix':'youtube';guarda('sitio',sitio);document.body.classList.toggle('nf',sitio==='netflix');
+    for(const b of document.querySelectorAll('[data-sitio]'))b.className=b.dataset.sitio===sitio?'on':'';const n=nombreSitio();
+    $('ytTeleTexto').textContent=n+' en la tele';$('buscarTitulo').textContent='Buscar en '+n;$('ytAbrir').textContent='Abrir '+n;$('ytBuscar').placeholder=sitio==='netflix'?'Serie, película…':'Canción, vídeo, canal…';
+    yt=null;$('ytTitulo').textContent='…';$('ytNavegador').textContent=n;$('ytNota').textContent='';if(actual==='youtube')orden(sitio,'estado')}
+    for(const b of document.querySelectorAll('[data-sitio]'))b.onclick=()=>ponSitio(b.dataset.sitio);
+    ponSitio(guardado('sitio','youtube'));
     $('orbita').onclick=()=>orden('orbita',s&&s.orbita?'no':'si');
     $('negroTras').onchange=()=>orden('negroTras',$('negroTras').value);
     $('bandas').onchange=()=>orden('bandas',$('bandas').value);
@@ -844,7 +929,7 @@ enum PhoneRemotePage {
     $('correccion').onclick=()=>orden(s&&s.activa?'detener':'empezar');
     montaDeslizadores();
     estado().catch(sinConexion);
-    function sondeo(){if(document.hidden)return;if(actual==='youtube')orden('youtube','estado');else estado().catch(sinConexion)}
+    function sondeo(){if(document.hidden)return;if(actual==='youtube')orden(sitio,'estado');else estado().catch(sinConexion)}
     setInterval(sondeo,2500);
     document.addEventListener('visibilitychange',sondeo);
     </script></body></html>

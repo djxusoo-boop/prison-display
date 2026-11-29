@@ -1284,7 +1284,7 @@ final class CorrectionPage: NSObject {
     private let cleanButton = NSButton(title: "Limpiar marcas", target: nil, action: nil)
     private let blackButton = NSButton(title: "Poner la tele en negro", target: nil, action: nil)
     let remote = PhoneRemote()
-    private var youtubeAsked: Date?
+    private var videoAsked: (Date, BrowserVideo.Site)?
     private let remoteCheck = NSButton(checkboxWithTitle: "Activar el mando en el iPhone", target: nil, action: nil)
     private let remoteInfo = NSTextField(wrappingLabelWithString: "")
     private let remoteQR = NSImageView()
@@ -1791,7 +1791,7 @@ final class CorrectionPage: NSObject {
                 "opcionesBandas": PlasmaCare.bandChoices.map { $0.0 }, "limpiezas": PlasmaCare.cleanChoices,
                 "volumen": SystemVolume.level.map { percent($0) } ?? -1, "silencio": SystemVolume.muted,
                 "permisoTeclado": PhoneControls.allowed]
-        if let asked = youtubeAsked, Date().timeIntervalSince(asked) < 8 { out["youtube"] = BrowserVideo.status() }
+        if let (asked, site) = videoAsked, Date().timeIntervalSince(asked) < 8 { out["video"] = BrowserVideo.status(site) }
         return out
     }
     private func remotePerform(_ order: String, _ value: String?) -> String? {
@@ -1844,14 +1844,17 @@ final class CorrectionPage: NSObject {
             let next = text == "+" ? level + 0.0625 : (text == "-" ? level - 0.0625 : (Double(text) ?? level * 100) / 100)
             SystemVolume.set(next); if text == "+" { SystemVolume.muted = false }
         case "silencio": SystemVolume.muted = !SystemVolume.muted
-        case "youtube":
-            youtubeAsked = Date()
-            if text == "tele" {
+        case "youtube", "netflix":
+            guard let site = BrowserVideo.Site(rawValue: order) else { return nil }
+            videoAsked = (Date(), site)
+            if text == "tele" || text.hasPrefix("tele|") {
                 let area = engine.active ? CGDisplayBounds(engine.virtualID) : (menuMonitor.map { CGDisplayBounds($0) } ?? .null)
                 guard !area.isNull, area.width > 0 else { return "No encuentro la tele conectada." }
-                return BrowserVideo.toScreen(area)
+                let parts = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                return BrowserVideo.toScreen(site, area, chromeProfile: parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil,
+                                             netflixProfile: parts.count > 2 && !parts[2].isEmpty ? parts[2] : nil)
             }
-            if text != "estado" { return BrowserVideo.perform(String(text.prefix(200))) }
+            if text != "estado" { return BrowserVideo.perform(site, String(text.prefix(200))) }
         case "raton", "rueda", "clic", "tecla", "texto", "media":
             guard PhoneControls.allowed else { return PhoneControls.missing }
             switch order {
