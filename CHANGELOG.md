@@ -1,3 +1,7 @@
+## 0.4.47 · La tele no vuelve a duplicar el iMac
+
+- Arreglado del todo: macOS podía volver a duplicar la pantalla del iMac con la tele en cualquier momento (no solo al arrancar), con la tele como principal y el iMac bajado a 1440 × 900. Ahora la corrección lo vigila cada segundo y con cada cambio de pantallas: lo deshace al momento, devuelve el iMac a su resolución como pantalla principal, coloca la tele como escritorio extendido a su derecha y hace que macOS recuerde esa colocación.
+
 ## 0.4.46 · El mapa enseña también las pantallas del otro Mac
 
 - Mapa de pantallas: además de las tuyas, salen en gris las del otro Mac conectado, con su nombre (en el MacBook Air, la pantalla del iMac y la tele; en el iMac, las del Air). Son solo para verlas: cada Mac coloca las suyas. Los Mac se mandan su colocación por la conexión cada 15 s y al cambiar algo; si uno se desconecta, sus pantallas desaparecen del mapa en menos de un minuto. Las versiones anteriores ignoran este mensaje sin cortar la conexión.

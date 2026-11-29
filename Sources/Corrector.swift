@@ -977,6 +977,7 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     // Every second: the orbit, the end of a cleaning, and black after a still while.
     private func careTick() {
         guard window != nil else { return }
+        if undoMirror() { return }
         let now = Date()
         if settings.orbitOn(plasma: plasma), now.timeIntervalSince(lastOrbit) >= PlasmaCare.orbitSeconds { lastOrbit = now; orbitStep += 1; placeImage() }
         if let until = cleaningUntil, now >= until { stopCleaning() }
@@ -1161,6 +1162,7 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         guard virtual != nil else { return }
         if !CorrectionDisplays.isOnline(physical) { stop(reason: "El monitor se ha desconectado; corrección detenida."); return }
         if !CorrectionDisplays.isOnline(virtualID) { stop(reason: "macOS retiró el escritorio virtual; corrección detenida."); return }
+        if undoMirror() { return }
         keepArrangement()
         reassertWindow()
     }
@@ -1181,10 +1183,37 @@ final class CorrectionEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     private func checkArrangementSoon() {
         for delay in [1.0, 2.0, 4.0] {
             Self.onRunLoop(after: delay) { [weak self] in
-                guard let self = self, self.virtual != nil else { return }
+                guard let self = self, self.virtual != nil, !self.undoMirror() else { return }
                 self.keepArrangement(); self.reassertWindow()
             }
         }
+        // Once it is right, macOS keeps it that way for this set of screens:
+        // otherwise it may bring back an old duplicated one later.
+        Self.onRunLoop(after: 6) { [weak self] in
+            guard let self = self, self.virtual != nil, !self.undoMirror() else { return }
+            self.arrange(permanently: true); self.reassertWindow()
+        }
+    }
+    // macOS may duplicate the Mac's own screen with the TV at any moment (it
+    // brings back how it once saw these screens), the TV becoming the main one
+    // and the Mac's screen dropping to the TV's size. Undo it at once, keep the
+    // Mac's screen as the main one and make macOS remember it. True when it did.
+    private var unmirrors: [Date] = []
+    @discardableResult private func undoMirror() -> Bool {
+        guard virtual != nil else { return false }
+        let builtin = CorrectionDisplays.online().first { CGDisplayIsBuiltin($0) != 0 }
+        guard CGDisplayIsInMirrorSet(physical) != 0 || CGDisplayIsInMirrorSet(virtualID) != 0 || (builtin.map { CGDisplayIsInMirrorSet($0) != 0 } ?? false) || physical == CGMainDisplayID() else { return false }
+        unmirrors = unmirrors.filter { $0.timeIntervalSinceNow > -60 }
+        guard unmirrors.count < 6 else { return false }
+        unmirrors.append(Date())
+        NSLog("PRISON corrección: macOS duplicó la pantalla del Mac con la tele; se deshace")
+        CorrectionDisplays.unmirror(CorrectionDisplays.online(), permanently: true)
+        Self.onRunLoop(after: 1) { [weak self] in
+            guard let self = self, self.virtual != nil else { return }
+            ModeKeeper.restore()   // the Mac's screen back to its own resolution
+            self.arrange(permanently: true); self.reassertWindow()
+        }
+        return true
     }
 
     // ⌃⌥⌘D stops the correction from anywhere (no permission needed).
