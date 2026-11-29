@@ -353,6 +353,195 @@ enum PhoneControls {
     }
 }
 
+// YouTube in Brave or Google Chrome on this Mac. AppleScript finds the tab
+// (it never launches a browser that is not open), brings it forward and,
+// when the browser allows «JavaScript from Apple Events», drives the video
+// itself; otherwise it falls back to YouTube's keyboard shortcuts.
+enum BrowserVideo {
+    static let browsers = [("com.brave.Browser", "Brave Browser"), ("com.google.Chrome", "Google Chrome")]
+    struct Found { let app: NSRunningApplication; let name: String }
+    static func running() -> [Found] {
+        let found = browsers.compactMap { id, name in NSRunningApplication.runningApplications(withBundleIdentifier: id).first.map { Found(app: $0, name: name) } }
+        return found.sorted { $0.app.isActive && !$1.app.isActive }
+    }
+    static func quoted(_ text: String) -> String {
+        "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+    private static func run(_ source: String) -> (String?, String?) {
+        var error: NSDictionary?
+        let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
+        if let error = error {
+            let number = error[NSAppleScript.errorNumber] as? Int ?? 0
+            return (nil, number == -1743 ? "permiso" : (error[NSAppleScript.errorMessage] as? String ?? "error"))
+        }
+        return (result?.stringValue, nil)
+    }
+    // Puts the YouTube tab in front of its window and the window in front.
+    // Answers "si" or "no".
+    private static func focusTab(_ name: String) -> String {
+        """
+        tell application \(quoted(name))
+        if (count of windows) is 0 then return "no"
+        if URL of active tab of front window contains "youtube.com" then return "si"
+        repeat with w in windows
+        set i to 0
+        repeat with t in tabs of w
+        set i to i + 1
+        if URL of t contains "youtube.com" then
+        set active tab index of w to i
+        set index of w to 1
+        return "si"
+        end if
+        end repeat
+        end repeat
+        return "no"
+        end tell
+        """
+    }
+    static func script(_ name: String, javascript: String?, title: Bool = false) -> String {
+        var source = focusTab(name).replacingOccurrences(of: "return \"si\"", with: "return my seguir()")
+        let tab = "tell application \(quoted(name)) to return "
+        let tail = javascript.map { tab + "execute active tab of front window javascript \(quoted($0))" } ?? (title ? tab + "title of active tab of front window" : "return \"si\"")
+        source += "\non seguir()\n\(tail)\nend seguir"
+        return source
+    }
+    // Reads the YouTube tab without bringing it forward.
+    static func lookScript(_ name: String, javascript: String?) -> String {
+        let read = javascript.map { "execute t javascript \(quoted($0))" } ?? "title of t"
+        return """
+        tell application \(quoted(name))
+        if (count of windows) is 0 then return "no"
+        set t to active tab of front window
+        if URL of t contains "youtube.com" then return \(read)
+        repeat with w in windows
+        repeat with t in tabs of w
+        if URL of t contains "youtube.com" then return \(read)
+        end repeat
+        end repeat
+        return "no"
+        end tell
+        """
+    }
+    static let info = "(function(){var v=document.querySelector('video');var o={t:document.title.replace(/^[(][0-9]+[)] /,'').replace(/ - YouTube$/,'')};if(v){o.p=v.paused;o.c=v.currentTime||0;o.d=isFinite(v.duration)?v.duration:0;o.r=v.playbackRate;o.m=v.muted}return JSON.stringify(o)})()"
+    static func action(_ name: String) -> String? {
+        let video = "var v=document.querySelector('video');"
+        switch name {
+        case "play": return video + "if(v){v.paused?v.play():v.pause()}"
+        case "atras": return video + "if(v)v.currentTime=Math.max(0,v.currentTime-10)"
+        case "adelante": return video + "if(v)v.currentTime=v.currentTime+10"
+        case "siguiente": return "var b=document.querySelector('.ytp-next-button');if(b)b.click()"
+        case "anterior": return video + "if(v&&v.currentTime>3)v.currentTime=0;else history.back()"
+        case "silencio": return video + "if(v)v.muted=!v.muted"
+        case "subtitulos": return "var b=document.querySelector('.ytp-subtitles-button');if(b)b.click()"
+        case "lento": return video + "if(v)v.playbackRate=Math.max(0.25,v.playbackRate-0.25)"
+        case "rapido": return video + "if(v)v.playbackRate=Math.min(2,v.playbackRate+0.25)"
+        case "normal": return video + "if(v)v.playbackRate=1"
+        default:
+            guard name.hasPrefix("ir:"), let f = Double(name.dropFirst(3)), f.isFinite, (0...1).contains(f) else { return nil }
+            return video + "if(v&&isFinite(v.duration))v.currentTime=v.duration*\(f)"
+        }
+    }
+    // YouTube's own keys, for when the browser does not allow JavaScript.
+    static let keys: [String: (CGKeyCode, Bool)] = ["play": (40, false), "atras": (38, false), "adelante": (37, false), "siguiente": (45, true), "anterior": (35, true),
+                                                    "silencio": (46, false), "subtitulos": (8, false), "lento": (43, true), "rapido": (47, true), "pantalla": (3, false)]
+    // When the browser refused JavaScript, try it again a minute later (the
+    // user may have just allowed it).
+    private static var refusedAt: Date?
+    static var javascriptOff: Bool {
+        get { refusedAt.map { Date().timeIntervalSince($0) < 60 } ?? false }
+        set { refusedAt = newValue ? Date() : nil }
+    }
+    // Returns a message for the phone, or nil when it worked.
+    static func perform(_ name: String) -> String? {
+        if name == "abrir" { return open(URL(string: "https://www.youtube.com")!) }
+        if name.hasPrefix("buscar:") {
+            let words = String(name.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !words.isEmpty, var parts = URLComponents(string: "https://www.youtube.com/results") else { return nil }
+            parts.queryItems = [URLQueryItem(name: "search_query", value: String(words.prefix(150)))]
+            return parts.url.map { open($0) } ?? nil
+        }
+        let open = running()
+        guard !open.isEmpty else { return "Abre YouTube en Brave o en Chrome en el Mac." }
+        let js = name == "pantalla" ? nil : action(name)
+        if js == nil && keys[name] == nil { return "Orden desconocida." }
+        var chosen: Found?
+        for browser in open {
+            if let js = js, !javascriptOff {
+                let (answer, problem) = run(script(browser.name, javascript: js))
+                if problem == "permiso" { return permission(browser.name) }
+                if answer == "no" { continue }
+                if problem == nil { return nil }
+                javascriptOff = true
+            }
+            let (answer, problem) = run(script(browser.name, javascript: nil))
+            if problem == "permiso" { return permission(browser.name) }
+            if answer == "no" { continue }
+            chosen = browser; break
+        }
+        guard let browser = chosen else { return "No encuentro ninguna pestaña de YouTube en Brave ni en Chrome." }
+        guard let (code, shift) = keys[name] else { return nil }
+        guard PhoneControls.allowed else { return PhoneControls.missing }
+        browser.app.activate(options: [.activateIgnoringOtherApps])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+                if shift { event?.flags = .maskShift }
+                event?.post(tap: .cghidEventTap)
+            }
+        }
+        return nil
+    }
+    static func permission(_ name: String) -> String {
+        "Falta el permiso para que PRISON DISPLAY controle \(name): en el Mac, Ajustes → Privacidad y seguridad → Automatización."
+    }
+    private static func open(_ url: URL) -> String? {
+        if let browser = running().first {
+            let (_, problem) = run("""
+                tell application \(quoted(browser.name))
+                if (count of windows) is 0 then make new window
+                if URL of active tab of front window contains "youtube.com" then
+                set URL of active tab of front window to \(quoted(url.absoluteString))
+                else
+                tell front window to make new tab with properties {URL:\(quoted(url.absoluteString))}
+                end if
+                activate
+                end tell
+                """)
+            if problem == "permiso" { return permission(browser.name) }
+            if problem == nil { return nil }
+        }
+        let installed = browsers.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.0) }.first
+        guard let app = installed else { NSWorkspace.shared.open(url); return nil }
+        if #available(macOS 10.15, *) { NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) }
+        else { _ = try? NSWorkspace.shared.open([url], withApplicationAt: app, options: [], configuration: [:]) }
+        return nil
+    }
+    // What the phone shows: browser, title, time… (nil when there is no tab).
+    static func status() -> [String: Any] {
+        let open = running()
+        guard let first = open.first else { return ["navegador": ""] }
+        var out: [String: Any] = ["navegador": first.name, "js": !javascriptOff, "pestana": false]
+        var browser = first, answer: String?, problem: String?
+        for candidate in open {
+            browser = candidate; out["navegador"] = candidate.name
+            (answer, problem) = run(lookScript(candidate.name, javascript: javascriptOff ? nil : info))
+            if problem == "permiso" { out["aviso"] = permission(candidate.name); return out }
+            if answer != "no" { break }
+        }
+        if answer == "no" { out["navegador"] = first.name; return out }
+        out["pestana"] = true
+        if problem != nil && !javascriptOff {
+            javascriptOff = true; out["js"] = false
+            (answer, problem) = run(lookScript(browser.name, javascript: nil))
+        }
+        if javascriptOff, let title = answer { out["t"] = title.replacingOccurrences(of: " - YouTube", with: ""); return out }
+        if let answer = answer, let data = answer.data(using: .utf8), let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            for (k, v) in j { out[k] = v }
+        }
+        return out
+    }
+}
+
 // The volume of this Mac's sound output (no permission needed).
 enum SystemVolume {
     private static func output() -> AudioObjectID? {
@@ -404,6 +593,7 @@ enum PhoneRemotePage {
     body{padding:calc(env(safe-area-inset-top) + 10px) 14px calc(env(safe-area-inset-bottom) + 86px)}
     header{display:flex;align-items:center;gap:10px;margin:4px 2px 10px}
     header h1{font-size:21px;margin:0;flex:1}
+    #tamano{width:auto;min-height:36px;padding:4px 12px;border-radius:99px;font-weight:700;flex:none}
     .pill{font-size:13px;font-weight:600;padding:6px 11px;border-radius:99px;background:var(--card2);color:var(--dim);white-space:nowrap}
     .pill.ok{background:rgba(76,208,138,.16);color:var(--ok)}.pill.off{background:rgba(255,107,107,.14);color:var(--red)}.pill.warn{background:rgba(255,176,87,.14);color:var(--warn)}
     #aviso{color:var(--warn);margin:0 2px 10px;font-size:14px;line-height:1.35}#aviso:empty{display:none}
@@ -427,7 +617,7 @@ enum PhoneRemotePage {
     .bar{flex:1;height:12px;border-radius:99px;background:var(--card2);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
     .slider{margin:6px 0 14px}.slider label{display:flex;justify-content:space-between;color:var(--dim);font-size:14px;margin-bottom:4px}.slider b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
     input[type=range]{width:100%;accent-color:var(--accent);height:32px;margin:0}
-    #pad{height:min(50vh,380px);border-radius:20px;background:radial-gradient(circle at 50% 40%,#1d212a,#14171d);border:1px solid var(--line);touch-action:none;display:flex;align-items:flex-end;justify-content:center;color:#5f6675;font-size:13px;padding:12px;text-align:center}
+    #pad{height:calc(min(50vh,380px) / var(--z,1));border-radius:20px;background:radial-gradient(circle at 50% 40%,#1d212a,#14171d);border:1px solid var(--line);touch-action:none;display:flex;align-items:flex-end;justify-content:center;color:#5f6675;font-size:13px;padding:12px;text-align:center}
     #pad.toca{border-color:var(--accent)}
     input[type=text],input[inputmode]{font:inherit;width:100%;padding:13px;border-radius:15px;border:1px solid var(--line);background:#0b0d11;color:var(--text);-webkit-user-select:text;user-select:text}
     select{font:inherit;padding:11px 12px;border-radius:13px;border:1px solid var(--line);background:var(--card2);color:var(--text);min-width:150px}
@@ -439,10 +629,12 @@ enum PhoneRemotePage {
     nav button{background:none;border:none;flex-direction:column;gap:3px;font-size:11px;color:var(--dim);min-height:52px;padding:4px;border-radius:12px}
     nav button.on{background:none;color:var(--accent);font-weight:600}nav svg{width:25px;height:25px}
     .page{display:none}.page.on{display:block}
+    .yttitulo{font-size:17px;font-weight:600;line-height:1.3;margin:0 2px 12px;min-height:22px}
+    #ytBarra{height:14px;margin:4px 0 4px;cursor:pointer}.tiempos{display:flex;justify-content:space-between;color:var(--dim);font-size:13px;margin:0 2px 12px;font-variant-numeric:tabular-nums}
     #codigo{font-size:30px;letter-spacing:.3em;text-align:center;margin-bottom:12px}
     p{color:var(--dim);margin:0 0 12px;line-height:1.4}.nota{font-size:13px;margin:10px 2px 0}[hidden]{display:none!important}
     </style></head><body>
-    <header><h1>Mando de la tele</h1><span class="pill" id="estado">Conectando…</span></header>
+    <header><h1>Mando</h1><button id="tamano" aria-label="Cambiar el tamaño">Aa</button><span class="pill" id="estado">Conectando…</span></header>
     <div id="aviso"></div>
     <section id="entrar" hidden><h2>Código</h2><p>Escribe el código de 6 cifras que sale en el Mac: PRISON DISPLAY → Corregir monitor → Mando en el iPhone, o en el icono de arriba.</p>
     <input id="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000"><button class="big on" id="entrarBoton">Entrar</button></section>
@@ -473,6 +665,18 @@ enum PhoneRemotePage {
     <section id="deslizadores"></section>
     <section><button id="original">Imagen original</button></section>
     </div>
+    <div class="page" id="p-youtube">
+    <section><h2 id="ytNavegador">YouTube</h2><div class="yttitulo" id="ytTitulo">…</div>
+    <div class="bar" id="ytBarra"><i id="ytProgreso"></i></div><div class="tiempos"><span id="ytAhora"></span><span id="ytTotal"></span></div>
+    <div class="row"><button class="big" data-yt="atras" aria-label="Atrás 10 segundos"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>10</span></button>
+    <button class="big on" data-yt="play" id="ytPlay" aria-label="Reproducir o pausar"><svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg></button>
+    <button class="big" data-yt="adelante" aria-label="Adelante 10 segundos"><span>10</span><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button></div>
+    <div class="row" style="margin-top:10px"><button data-yt="anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg>Anterior</button><button data-yt="siguiente">Siguiente<svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/></svg></button></div></section>
+    <section><h2>Vídeo</h2><div class="grid"><button data-yt="pantalla">Pantalla completa</button><button data-yt="silencio" id="ytSilencio">Silenciar vídeo</button><button data-yt="subtitulos">Subtítulos</button></div>
+    <div class="vol" style="margin-top:10px"><button data-yt="lento" aria-label="Más lento"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="center" style="flex:1;color:var(--text)" id="ytVelocidad">Velocidad</div><button data-yt="rapido" aria-label="Más rápido"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div></section>
+    <section><h2>Buscar en YouTube</h2><div class="row"><input type="text" id="ytBuscar" placeholder="Canción, vídeo, canal…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button style="flex:none;width:96px" id="ytBuscarBoton" class="on">Buscar</button></div>
+    <button id="ytAbrir" style="margin-top:10px">Abrir YouTube</button><p class="nota" id="ytNota"></p></section>
+    </div>
     <div class="page" id="p-tele">
     <section><h2>Señal a la tele</h2><div class="grid" id="senales"></div></section>
     <section><h2>Cuidar el plasma</h2>
@@ -482,12 +686,14 @@ enum PhoneRemotePage {
     <div class="field"><span>Duración de la limpieza</span><select id="limpiarMin"></select></div>
     <button id="limpiar">Limpiar marcas</button></section>
     <section><h2>Corrección</h2><button id="correccion">…</button></section>
+    <section><h2>Tamaño del mando</h2><div class="grid" id="tamanos"></div><p class="nota">También puedes cambiarlo con el botón «Aa» de arriba.</p></section>
     </div>
     </main>
     <nav id="nav" hidden>
     <button data-tab="mando"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="8" r="2"/><path d="M10 14h4M10 17h4"/></svg>Mando</button>
     <button data-tab="raton"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/></svg>Ratón</button>
     <button data-tab="imagen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Imagen</button>
+    <button data-tab="youtube"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>YouTube</button>
     <button data-tab="tele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8"/></svg>Tele</button>
     </nav>
     <script>
@@ -520,7 +726,20 @@ enum PhoneRemotePage {
     $('volBar').style.width=(j.volumen>=0?j.volumen:0)+'%';$('silencio').className=j.silencio?'on':'';$('silencio').querySelector('span').textContent=j.silencio?'Quitar el silencio':'Silenciar';
     $('orbita').className='switch'+(j.orbita?' on':'');if(document.activeElement!==$('negroTras'))$('negroTras').value=String(j.negroTras);if(document.activeElement!==$('bandas'))$('bandas').value=String(j.bandas);
     $('limpiar').textContent=j.limpiando?'Parar la limpieza':'Limpiar marcas';$('limpiar').disabled=!j.activa;
-    $('correccion').textContent=j.activa?'Detener la corrección':'Empezar la corrección';$('correccion').className=j.activa?'':'on'}
+    $('correccion').textContent=j.activa?'Detener la corrección':'Empezar la corrección';$('correccion').className=j.activa?'':'on';if(j.youtube)pintaYT(j.youtube)}
+    function hora(x){x=Math.max(0,Math.floor(x||0));const h=Math.floor(x/3600),m=Math.floor(x/60)%60,sg=x%60;return(h?h+':'+String(m).padStart(2,'0'):String(m))+':'+String(sg).padStart(2,'0')}
+    let yt=null,ytDesde=0;
+    function pintaYT(y){yt=y;ytDesde=Date.now();const hay=y.pestana===true;
+    $('ytNavegador').textContent=y.navegador?'YouTube · '+y.navegador:'YouTube';
+    $('ytTitulo').textContent=hay?(y.t||'YouTube'):(y.navegador?'No hay ninguna pestaña de YouTube abierta':'Brave y Chrome están cerrados');
+    for(const b of document.querySelectorAll('[data-yt]'))b.disabled=!hay;
+    $('ytPlay').innerHTML=y.p===false?'<svg viewBox="0 0 24 24"><path d="M7 4v16M17 4v16"/></svg>':'<svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg>';
+    $('ytSilencio').className=y.m?'on':'';$('ytSilencio').textContent=y.m?'Quitar el silencio':'Silenciar vídeo';
+    $('ytVelocidad').textContent=y.r?'Velocidad '+String(y.r).replace('.',',')+'×':'Velocidad';
+    $('ytBarra').style.visibility=y.d?'visible':'hidden';$('ytTotal').textContent=y.d?hora(y.d):'';ytReloj();
+    $('ytNota').textContent=y.aviso||(!y.navegador?'Abre YouTube en Brave o en Chrome en el Mac, o busca aquí y se abrirá.':(hay&&y.js===false?'Para ver el tiempo y manejar mejor el vídeo, en el Mac: '+y.navegador+' → menú Ver → Opciones para desarrolladores → «Permitir JavaScript de eventos de Apple». Mientras tanto el mando usa las teclas de YouTube.':''))}
+    function ytReloj(){if(!yt||!yt.d){$('ytAhora').textContent='';return}const c=Math.min(yt.d,(yt.c||0)+(yt.p===false?(Date.now()-ytDesde)/1000*(yt.r||1):0));$('ytAhora').textContent=hora(c);$('ytProgreso').style.width=(c/yt.d*100)+'%'}
+    setInterval(ytReloj,500);
     async function estado(){const[c,j]=await pedir('/estado','GET');if(c===401){$('mando').hidden=true;$('nav').hidden=true;$('entrar').hidden=false;const e=$('estado');e.textContent='Falta el código';e.className='pill warn';return}if(c===200)pinta(j)}
     async function orden(o,v){try{const[c,j]=await pedir('/orden','POST',{orden:o,valor:v==null?null:String(v)});if(c===401)return estado();if(c===200){if(j.activa!==undefined)pinta(j);else if(j.aviso)aviso(j.aviso)}}catch(e){sinConexion()}}
     function rapido(o,v){pedir('/orden','POST',{orden:o,valor:String(v)}).then(([c,j])=>{if(c===401)return estado();if(j&&j.aviso)aviso(j.aviso)}).catch(sinConexion)}
@@ -530,8 +749,14 @@ enum PhoneRemotePage {
     pad.addEventListener('touchmove',e=>{e.preventDefault();const t=e.touches[0];const dx=t.clientX-ult.x,dy=t.clientY-ult.y;ult={x:t.clientX,y:t.clientY};mov+=Math.abs(dx)+Math.abs(dy);
     if(e.touches.length>1){ac.r+=dy*2}else{const v=Math.hypot(dx,dy),k=v>14?3.4:(v>6?2.3:1.4);ac.x+=dx*k;ac.y+=dy*k}if(!tm)tm=setTimeout(vacia,35)},{passive:false});
     pad.addEventListener('touchend',e=>{e.preventDefault();if(e.touches.length===0){pad.className='';if(mov<10&&Date.now()-ini<350)rapido('clic',dedos>1?'derecho':'izquierdo');dedos=0}},{passive:false});
-    function pestana(t){for(const b of document.querySelectorAll('nav button'))b.className=b.dataset.tab===t?'on':'';for(const p of document.querySelectorAll('.page'))p.className='page'+(p.id==='p-'+t?' on':'');try{localStorage.setItem('pestana',t)}catch(e){}}
+    let actual='mando';function pestana(t){actual=t;if(t==='youtube')orden('youtube','estado');for(const b of document.querySelectorAll('nav button'))b.className=b.dataset.tab===t?'on':'';for(const p of document.querySelectorAll('.page'))p.className='page'+(p.id==='p-'+t?' on':'');try{localStorage.setItem('pestana',t)}catch(e){}}
     for(const b of document.querySelectorAll('nav button'))b.onclick=()=>pestana(b.dataset.tab);
+    const tamanos=[['Normal',1],['Grande',1.18],['Muy grande',1.36],['Enorme',1.6]];let tam=1.18;
+    function ponTamano(z){tam=z;document.documentElement.style.zoom=z;document.documentElement.style.setProperty('--z',z);try{localStorage.setItem('tamano',String(z))}catch(e){}
+    [...$('tamanos').children].forEach((b,i)=>b.className=tamanos[i][1]===z?'on':'')}
+    tamanos.forEach(([n,z])=>$('tamanos').appendChild(boton(n,()=>ponTamano(z))));
+    $('tamano').onclick=()=>{const i=tamanos.findIndex(t=>t[1]===tam);ponTamano(tamanos[(i+1)%tamanos.length][1])};
+    try{const g=parseFloat(localStorage.getItem('tamano'));if(tamanos.some(t=>t[1]===g))tam=g}catch(e){}ponTamano(tam);
     let guardada='mando';try{guardada=localStorage.getItem('pestana')||'mando'}catch(e){}pestana(guardada);
     $('entrarBoton').onclick=async()=>{try{const[c,j]=await pedir('/entrar','POST',{codigo:$('codigo').value});if(c===200){$('codigo').value='';aviso('');estado()}else aviso(j.error||'No se pudo entrar.')}catch(e){sinConexion()}};
     $('negro').onclick=()=>orden(s&&s.negro?'encender':'negro');
@@ -544,6 +769,11 @@ enum PhoneRemotePage {
     $('enviarTexto').onclick=()=>{const t=$('texto').value;if(t){rapido('texto',t);$('texto').value=''}};
     $('texto').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('enviarTexto').onclick()}});
     $('original').onclick=()=>orden('original','');
+    for(const b of document.querySelectorAll('[data-yt]'))b.onclick=()=>orden('youtube',b.dataset.yt);
+    $('ytBarra').onclick=e=>{const r=$('ytBarra').getBoundingClientRect();const f=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width));orden('youtube','ir:'+f.toFixed(4))};
+    $('ytBuscarBoton').onclick=()=>{const t=$('ytBuscar').value.trim();if(t){orden('youtube','buscar:'+t);$('ytBuscar').value='';$('ytBuscar').blur()}};
+    $('ytBuscar').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('ytBuscarBoton').onclick()}});
+    $('ytAbrir').onclick=()=>orden('youtube','abrir');
     $('orbita').onclick=()=>orden('orbita',s&&s.orbita?'no':'si');
     $('negroTras').onchange=()=>orden('negroTras',$('negroTras').value);
     $('bandas').onchange=()=>orden('bandas',$('bandas').value);
@@ -551,8 +781,9 @@ enum PhoneRemotePage {
     $('correccion').onclick=()=>orden(s&&s.activa?'detener':'empezar');
     montaDeslizadores();
     estado().catch(sinConexion);
-    setInterval(()=>{if(!document.hidden)estado().catch(sinConexion)},2500);
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden)estado().catch(sinConexion)});
+    function sondeo(){if(document.hidden)return;if(actual==='youtube')orden('youtube','estado');else estado().catch(sinConexion)}
+    setInterval(sondeo,2500);
+    document.addEventListener('visibilitychange',sondeo);
     </script></body></html>
     """
 }

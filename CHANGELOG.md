@@ -1,3 +1,8 @@
+## 0.4.49 · YouTube desde el mando y mando más grande
+
+- Pestaña nueva **YouTube** en el mando del iPhone: maneja el vídeo de YouTube abierto en Brave o en Google Chrome del Mac. Título del vídeo, barra de tiempo (tocarla salta a ese punto), reproducir/pausa, 10 segundos atrás y adelante, vídeo anterior y siguiente, pantalla completa, silenciar el vídeo, subtítulos, velocidad, buscar en YouTube y abrir YouTube. Busca sola la pestaña de YouTube aunque no esté delante. La primera vez macOS pregunta si PRISON DISPLAY puede controlar el navegador. Si en el navegador está activado «Permitir JavaScript de eventos de Apple» va mejor (tiempo, velocidad, saltar); si no, usa las teclas de YouTube.
+- El mando del iPhone se puede ampliar: botón «Aa» arriba (cambia entre Normal, Grande, Muy grande y Enorme) y apartado «Tamaño del mando» en la pestaña Tele. Empieza en Grande y recuerda el tamaño elegido.
+
 ## 0.4.48 · Mando del iPhone rehecho
 
 - El mando tiene ahora cuatro pestañas, como una app. **Mando**: botón grande para poner la tele en negro o encenderla, reproducir/pausa, anterior y siguiente (YouTube en el navegador, Música, Spotify…), volumen del Mac con su barra y silencio, ajustes de imagen y brillo. **Ratón**: panel táctil (deslizar mueve el puntero, tocar hace clic, dos dedos desplazan y tocar con dos dedos es clic derecho), clic, doble clic y clic derecho, teclado para escribir en el Mac y teclas Espacio, Intro, Borrar, Esc, Tab, flechas y pantalla completa. **Imagen**: los ajustes y los seis deslizadores (brillo, contraste, color, nitidez, gamma, temperatura) con imagen original. **Tele**: la señal, cuidar el plasma completo (mover la imagen, negro tras X minutos, bandas, duración de la limpieza) y empezar o detener la corrección.

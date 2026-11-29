@@ -1284,6 +1284,7 @@ final class CorrectionPage: NSObject {
     private let cleanButton = NSButton(title: "Limpiar marcas", target: nil, action: nil)
     private let blackButton = NSButton(title: "Poner la tele en negro", target: nil, action: nil)
     let remote = PhoneRemote()
+    private var youtubeAsked: Date?
     private let remoteCheck = NSButton(checkboxWithTitle: "Activar el mando en el iPhone", target: nil, action: nil)
     private let remoteInfo = NSTextField(wrappingLabelWithString: "")
     private let remoteQR = NSImageView()
@@ -1777,7 +1778,7 @@ final class CorrectionPage: NSObject {
         let monitor = menuMonitor, current = monitor.flatMap { CGDisplayCopyDisplayMode($0) }
         let plasma = monitor.map { PlasmaCare.isPlasma($0) } ?? false, p = settings.picture, grey = settings.bandGrey
         func percent(_ v: Double) -> Int { Int((v * 100).rounded()) }
-        return ["activa": engine.active, "monitor": monitor.map { CorrectionDisplays.name($0) } ?? "",
+        var out: [String: Any] = ["activa": engine.active, "monitor": monitor.map { CorrectionDisplays.name($0) } ?? "",
                 "negro": engine.black != nil, "limpiando": engine.cleaningUntil.map { max(1, Int(($0.timeIntervalSinceNow / 60).rounded(.up))) } ?? 0,
                 "ajustes": CorrectionSettings.picturePresets.map { $0.0 }, "ajuste": menuPreset ?? -1, "brillo": percent(p.brightness),
                 "imagen": ["brillo": percent(p.brightness), "contraste": percent(p.contrast), "color": percent(p.saturation),
@@ -1790,6 +1791,8 @@ final class CorrectionPage: NSObject {
                 "opcionesBandas": PlasmaCare.bandChoices.map { $0.0 }, "limpiezas": PlasmaCare.cleanChoices,
                 "volumen": SystemVolume.level.map { percent($0) } ?? -1, "silencio": SystemVolume.muted,
                 "permisoTeclado": PhoneControls.allowed]
+        if let asked = youtubeAsked, Date().timeIntervalSince(asked) < 8 { out["youtube"] = BrowserVideo.status() }
+        return out
     }
     private func remotePerform(_ order: String, _ value: String?) -> String? {
         let text = value ?? ""
@@ -1841,6 +1844,9 @@ final class CorrectionPage: NSObject {
             let next = text == "+" ? level + 0.0625 : (text == "-" ? level - 0.0625 : (Double(text) ?? level * 100) / 100)
             SystemVolume.set(next); if text == "+" { SystemVolume.muted = false }
         case "silencio": SystemVolume.muted = !SystemVolume.muted
+        case "youtube":
+            youtubeAsked = Date()
+            if text != "estado" { return BrowserVideo.perform(String(text.prefix(200))) }
         case "raton", "rueda", "clic", "tecla", "texto", "media":
             guard PhoneControls.allowed else { return PhoneControls.missing }
             switch order {
