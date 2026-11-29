@@ -1854,6 +1854,7 @@ final class CorrectionPage: NSObject {
                 let chrome = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil, netflix = parts.count > 2 && !parts[2].isEmpty ? parts[2] : nil
                 return BrowserVideo.request { BrowserVideo.toScreen(site, area, chromeProfile: chrome, netflixProfile: netflix) }
             }
+            if text.hasPrefix("navegador:") { BrowserVideo.setPreferred(site, String(text.dropFirst(10))); return nil }
             if text != "estado" { let name = String(text.prefix(200)); return BrowserVideo.request { BrowserVideo.perform(site, name) } }
         case "raton", "rueda", "clic", "tecla", "texto", "media":
             guard PhoneControls.allowed else { return PhoneControls.missing }

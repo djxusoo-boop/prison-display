@@ -1,3 +1,8 @@
+## 0.4.53 · Pantalla completa y elegir navegador
+
+- Botón grande **Pantalla completa** para YouTube y Netflix (pestaña Vídeo, y en la pestaña Mando junto a «En la tele»): en un vídeo pone el vídeo a toda la pantalla; en el resto de páginas, el navegador entero. Pulsarlo otra vez lo quita.
+- **Navegador**: Automático, Brave o Chrome, por separado para YouTube y para Netflix. Lo guarda el Mac.
+
 ## 0.4.52 · Elegir vídeo de YouTube desde el mando, sin cuelgues
 
 - Arreglado: la app se quedaba colgada mientras macOS pedía permiso para controlar Brave o Chrome. Ahora todo lo del navegador va aparte (osascript con tiempo límite) y la app y el mando siguen respondiendo; si el Mac espera ese permiso, el mando lo avisa.

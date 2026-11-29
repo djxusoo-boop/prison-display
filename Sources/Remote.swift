@@ -422,8 +422,21 @@ enum BrowserVideo {
     // ones beside the video being watched): id, title and channel.
     static let listing = "(function(){var out=[],seen={},now=(location.search.match(/v=([A-Za-z0-9_-]{11})/)||[])[1];document.querySelectorAll('a[href*=watch]').forEach(function(a){if(out.length>=40)return;var m=(a.getAttribute('href')||'').match(/v=([A-Za-z0-9_-]{11})/);if(!m||seen[m[1]]||m[1]===now)return;var r=a.closest('ytd-rich-item-renderer,ytd-video-renderer,ytd-compact-video-renderer,ytd-grid-video-renderer,ytd-playlist-video-renderer,yt-lockup-view-model,ytd-playlist-panel-video-renderer');if(!r)return;var te=r.querySelector('#video-title,h3 a,h3');var t=te?(te.getAttribute('title')||te.textContent||'').trim():'';if(!t)return;var c=null;r.querySelectorAll('a').forEach(function(x){var h=x.getAttribute('href')||'';if(!c&&(h.indexOf('/@')===0||h.indexOf('/channel/')===0)&&x.textContent.trim())c=x});if(!c)c=r.querySelector('.ytContentMetadataViewModelMetadataText,.yt-content-metadata-view-model__metadata-text');seen[m[1]]=1;out.push({i:m[1],t:t.slice(0,140),c:c?c.textContent.trim().slice(0,60):''})});return out})()"
     struct Found { let app: NSRunningApplication; let name: String }
+    // The browser chosen on the phone for each site ("brave", "chrome" or automatic).
+    static func preferred(_ site: Site) -> String { UserDefaults.standard.string(forKey: "PrisonDisplay.video.\(site.rawValue)") ?? "" }
+    static func setPreferred(_ site: Site, _ value: String) {
+        UserDefaults.standard.set(["brave", "chrome"].contains(value) ? value : "", forKey: "PrisonDisplay.video.\(site.rawValue)")
+        cached[site] = nil; lists[site] = nil
+    }
+    static func browsers(_ site: Site) -> [(String, String)] {
+        switch preferred(site) {
+        case "brave": return [browsers[0]]
+        case "chrome": return [browsers[1]]
+        default: return site.browsers
+        }
+    }
     static func running(_ site: Site) -> [Found] {
-        let found = site.browsers.compactMap { id, name in NSRunningApplication.runningApplications(withBundleIdentifier: id).first.map { Found(app: $0, name: name) } }
+        let found = browsers(site).compactMap { id, name in NSRunningApplication.runningApplications(withBundleIdentifier: id).first.map { Found(app: $0, name: name) } }
         return found.enumerated().sorted { ($0.element.app.isActive ? 0 : 1, $0.offset) < ($1.element.app.isActive ? 0 : 1, $1.offset) }.map { $0.element }
     }
     static func quoted(_ text: String) -> String {
@@ -496,15 +509,17 @@ enum BrowserVideo {
         lock.lock(); let since = busyMark; lock.unlock()
         if let since = since, Date().timeIntervalSince(since) > 4 { out["aviso"] = waiting }
         if let list = lists[site] { out["lista"] = list }
+        out["preferido"] = preferred(site)
         return out
     }
     private static let lock = NSLock()
     private static var busyMark: Date?
     // Puts the site's tab in front of its window and the window in front,
     // then runs the JavaScript (or answers "si"); "no" when there is no tab.
-    static func script(_ name: String, _ site: Site, javascript: String?) -> String {
+    static func script(_ name: String, _ site: Site, javascript: String?, address: Bool = false) -> String {
         let host = quoted(site.host)
-        let tail = javascript.map { "tell application \(quoted(name)) to return execute active tab of front window javascript \(quoted($0))" } ?? "return \"si\""
+        let tail = javascript.map { "tell application \(quoted(name)) to return execute active tab of front window javascript \(quoted($0))" }
+            ?? (address ? "tell application \(quoted(name)) to return URL of active tab of front window" : "return \"si\"")
         return """
         tell application \(quoted(name))
         if (count of windows) is 0 then return "no"
@@ -587,7 +602,21 @@ enum BrowserVideo {
         }
         let open = running(site)
         guard !open.isEmpty else { return "Abre \(site.label) en Brave o en Chrome en el Mac." }
-        let js = name == "pantalla" ? nil : site.action(name)
+        if name == "pantalla" {
+            // On a video, the site's F (the video fills the screen); anywhere
+            // else, the browser's full screen (Ctrl+Cmd+F). Pressing again undoes it.
+            for browser in open {
+                let (answer, problem) = run(script(browser.name, site, javascript: nil, address: true))
+                if problem == "permiso" { return permission(browser.name) }
+                guard let address = answer, address != "no", problem == nil else { continue }
+                guard PhoneControls.allowed else { return PhoneControls.missing }
+                let watching = address.contains("/watch")
+                press(browser.app, 3, watching ? [] : [.maskCommand, .maskControl], after: 0.3)
+                return nil
+            }
+            return "No encuentro ninguna pestaña de \(site.label)."
+        }
+        let js = site.action(name)
         if js == nil && site.keys[name] == nil { return "Orden desconocida." }
         var chosen: Found?
         for browser in open {
@@ -628,7 +657,7 @@ enum BrowserVideo {
         if withTab == nil, !opened {
             // Open a window in the right Chrome person, or start a browser.
             let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome")
-            if let profile = chromeProfile, let chrome = chrome, chromeProfiles().contains(where: { $0[0] == profile }) {
+            if let profile = chromeProfile, let chrome = chrome, preferred(site) != "brave", chromeProfiles().contains(where: { $0[0] == profile }) {
                 let process = Process()
                 process.executableURL = chrome.appendingPathComponent("Contents/MacOS/Google Chrome")
                 process.arguments = ["--profile-directory=\(profile)", site.home]
@@ -637,7 +666,7 @@ enum BrowserVideo {
                 return nil
             }
             if open.isEmpty {
-                guard let app = site.browsers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.0) }).first else {
+                guard let app = browsers(site).lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.0) }).first else {
                     return "No encuentro Brave ni Chrome en el Mac."
                 }
                 if #available(macOS 10.15, *) { NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) }
@@ -712,7 +741,7 @@ enum BrowserVideo {
             if problem == "permiso" { return permission(browser.name) }
             if problem == nil { return nil }
         }
-        let installed = site.browsers.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.0) }.first
+        let installed = browsers(site).lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.0) }.first
         guard let app = installed else { NSWorkspace.shared.open(url); return nil }
         if #available(macOS 10.15, *) { NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) }
         else { _ = try? NSWorkspace.shared.open([url], withApplicationAt: app, options: [], configuration: [:]) }
@@ -851,7 +880,8 @@ enum PhoneRemotePage {
     <main id="mando" hidden>
     <div class="page" id="p-mando">
     <section><button class="power" id="negro" aria-label="Encender o apagar la tele"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.6 6.6a7.5 7.5 0 1 0 10.8 0"/></svg></button><div class="center" id="negroTexto"></div></section>
-    <section><h2>En la tele</h2><div class="row"><button class="big" data-tele="youtube"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>YouTube</button><button class="big" data-tele="netflix"><svg viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M7 3l10 18"/></svg>Netflix</button></div></section>
+    <section><h2>En la tele</h2><div class="row"><button class="big" data-tele="youtube"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>YouTube</button><button class="big" data-tele="netflix"><svg viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M7 3l10 18"/></svg>Netflix</button></div>
+    <button id="pantallaMando" style="margin-top:10px"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><span id="pantallaTexto">Pantalla completa</span></button></section>
     <section><h2>Reproducción</h2><div class="row">
     <button class="big" data-media="anterior" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg></button>
     <button class="big" data-media="play" aria-label="Reproducir o pausar"><svg viewBox="0 0 24 24"><path d="M4 5l8 7-8 7z" fill="currentColor"/><path d="M16 5v14M20 5v14"/></svg></button>
@@ -878,7 +908,9 @@ enum PhoneRemotePage {
     </div>
     <div class="page" id="p-youtube">
     <div class="chips" id="sitios" style="margin-bottom:12px"><button data-sitio="youtube">YouTube</button><button data-sitio="netflix">Netflix</button></div>
-    <section><button class="big on" id="ytTele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8M10 9l5 2.5-5 2.5z"/></svg><span id="ytTeleTexto">YouTube en la tele</span></button></section>
+    <section><button class="big on" id="ytTele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8M10 9l5 2.5-5 2.5z"/></svg><span id="ytTeleTexto">YouTube en la tele</span></button>
+    <button class="big" data-yt="pantalla" style="margin-top:10px"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Pantalla completa</button>
+    <h2 style="margin-top:14px">Navegador</h2><div class="row" id="navegadores"><button data-nav="">Automático</button><button data-nav="brave">Brave</button><button data-nav="chrome">Chrome</button></div></section>
     <section><h2 id="ytNavegador">YouTube</h2><div class="yttitulo" id="ytTitulo">…</div>
     <div class="bar" id="ytBarra"><i id="ytProgreso"></i></div><div class="tiempos"><span id="ytAhora"></span><span id="ytTotal"></span></div>
     <div class="row"><button class="big" data-yt="atras" aria-label="Atrás 10 segundos"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>10</span></button>
@@ -887,7 +919,7 @@ enum PhoneRemotePage {
     <div class="row" style="margin-top:10px"><button data-yt="anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg>Anterior</button><button data-yt="siguiente">Siguiente<svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/></svg></button></div></section>
     <section class="solo-yt"><div class="chips" id="ytSecciones"><button data-yt="inicio">Inicio</button><button data-yt="suscripciones">Suscripciones</button><button data-yt="historial">Historial</button><button data-yt="despues">Ver más tarde</button></div>
     <h2 id="listaTitulo" style="margin-top:14px">Vídeos</h2><div class="lista" id="lista"></div><p class="nota" id="listaNota"></p></section>
-    <section><h2>Vídeo</h2><div class="grid"><button data-yt="pantalla">Pantalla completa</button><button data-yt="silencio" id="ytSilencio">Silenciar vídeo</button><button data-yt="subtitulos" class="solo-yt">Subtítulos</button><button data-yt="saltar" class="solo-nf">Saltar intro</button></div>
+    <section><h2>Vídeo</h2><div class="grid"><button data-yt="silencio" id="ytSilencio">Silenciar vídeo</button><button data-yt="subtitulos" class="solo-yt">Subtítulos</button><button data-yt="saltar" class="solo-nf">Saltar intro</button></div>
     <div class="vol solo-yt" style="margin-top:10px"><button data-yt="lento" aria-label="Más lento"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="center" style="flex:1;color:var(--text)" id="ytVelocidad">Velocidad</div><button data-yt="rapido" aria-label="Más rápido"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div></section>
     <section class="solo-nf"><h2>Netflix</h2><div class="field"><span>Perfil de Chrome</span><select id="perfilChrome"></select></div>
     <div class="field"><span>Perfil de Netflix</span><input type="text" id="perfilNetflix" style="max-width:170px" autocomplete="off" autocorrect="off" spellcheck="false"></div>
@@ -952,7 +984,9 @@ enum PhoneRemotePage {
     $('ytTitulo').textContent=hay?(y.t||n):(y.navegador?'No hay ninguna pestaña de '+n+' abierta':'Brave y Chrome están cerrados');
     if(y.perfilesChrome&&y.perfilesChrome.length&&$('perfilChrome').options.length!==y.perfilesChrome.length){const c=$('perfilChrome');c.innerHTML='';y.perfilesChrome.forEach(([d,m])=>c.appendChild(opcion(d,m)));c.value=perfilChrome()}
     for(const b of document.querySelectorAll('[data-yt=saltar]'))b.className='solo-nf'+(y.intro?' on':'');
-    for(const b of document.querySelectorAll('#ytSecciones button'))b.disabled=false;pintaLista(y);
+    for(const b of document.querySelectorAll('#ytSecciones button'))b.disabled=false;
+    for(const b of document.querySelectorAll('[data-yt=pantalla]'))b.disabled=!y.navegador;
+    if(y.preferido!==undefined)for(const b of document.querySelectorAll('[data-nav]'))b.className=b.dataset.nav===y.preferido?'on':'';pintaLista(y);
     for(const b of document.querySelectorAll('[data-yt]'))b.disabled=!hay;
     $('ytPlay').innerHTML=y.p===false?'<svg viewBox="0 0 24 24"><path d="M7 4v16M17 4v16"/></svg>':'<svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg>';
     $('ytSilencio').className=y.m?'on':'';$('ytSilencio').textContent=y.m?'Quitar el silencio':'Silenciar vídeo';
@@ -1014,9 +1048,11 @@ enum PhoneRemotePage {
     function nombreSitio(){return sitio==='netflix'?'Netflix':'YouTube'}
     function ponSitio(x){sitio=x==='netflix'?'netflix':'youtube';guarda('sitio',sitio);document.body.classList.toggle('nf',sitio==='netflix');
     for(const b of document.querySelectorAll('[data-sitio]'))b.className=b.dataset.sitio===sitio?'on':'';const n=nombreSitio();
-    $('ytTeleTexto').textContent=n+' en la tele';$('buscarTitulo').textContent='Buscar en '+n;$('ytAbrir').textContent='Abrir '+n;$('ytBuscar').placeholder=sitio==='netflix'?'Serie, película…':'Canción, vídeo, canal…';
+    $('ytTeleTexto').textContent=n+' en la tele';$('pantallaTexto').textContent='Pantalla completa ('+n+')';$('buscarTitulo').textContent='Buscar en '+n;$('ytAbrir').textContent='Abrir '+n;$('ytBuscar').placeholder=sitio==='netflix'?'Serie, película…':'Canción, vídeo, canal…';
     yt=null;$('ytTitulo').textContent='…';$('ytNavegador').textContent=n;$('ytNota').textContent='';if(actual==='youtube')orden(sitio,'estado')}
     for(const b of document.querySelectorAll('[data-sitio]'))b.onclick=()=>ponSitio(b.dataset.sitio);
+    for(const b of document.querySelectorAll('[data-nav]'))b.onclick=()=>{for(const o of document.querySelectorAll('[data-nav]'))o.className=o===b?'on':'';orden(sitio,'navegador:'+b.dataset.nav)};
+    $('pantallaMando').onclick=()=>orden(sitio,'pantalla');
     ponSitio(guardado('sitio','youtube'));
     $('orbita').onclick=()=>orden('orbita',s&&s.orbita?'no':'si');
     $('negroTras').onchange=()=>orden('negroTras',$('negroTras').value);
