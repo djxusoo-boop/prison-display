@@ -1846,6 +1846,11 @@ final class CorrectionPage: NSObject {
         case "silencio": SystemVolume.muted = !SystemVolume.muted
         case "youtube":
             youtubeAsked = Date()
+            if text == "tele" {
+                let area = engine.active ? CGDisplayBounds(engine.virtualID) : (menuMonitor.map { CGDisplayBounds($0) } ?? .null)
+                guard !area.isNull, area.width > 0 else { return "No encuentro la tele conectada." }
+                return BrowserVideo.toScreen(area)
+            }
             if text != "estado" { return BrowserVideo.perform(String(text.prefix(200))) }
         case "raton", "rueda", "clic", "tecla", "texto", "media":
             guard PhoneControls.allowed else { return PhoneControls.missing }

@@ -1,3 +1,7 @@
+## 0.4.50 · YouTube en la tele con un botón
+
+- Botón «YouTube en la tele» en el mando (pestañas Mando y YouTube): busca la pestaña de YouTube en Brave o Chrome (si no hay, abre una ventana con YouTube; si el navegador está cerrado, lo abre), lleva la ventana al escritorio de la tele y la pone en pantalla completa: el vídeo con la F de YouTube y, si no hay vídeo, la pantalla completa del navegador.
+
 ## 0.4.49 · YouTube desde el mando y mando más grande
 
 - Pestaña nueva **YouTube** en el mando del iPhone: maneja el vídeo de YouTube abierto en Brave o en Google Chrome del Mac. Título del vídeo, barra de tiempo (tocarla salta a ese punto), reproducir/pausa, 10 segundos atrás y adelante, vídeo anterior y siguiente, pantalla completa, silenciar el vídeo, subtítulos, velocidad, buscar en YouTube y abrir YouTube. Busca sola la pestaña de YouTube aunque no esté delante. La primera vez macOS pregunta si PRISON DISPLAY puede controlar el navegador. Si en el navegador está activado «Permitir JavaScript de eventos de Apple» va mejor (tiempo, velocidad, saltar); si no, usa las teclas de YouTube.

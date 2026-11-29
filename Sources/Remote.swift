@@ -491,6 +491,66 @@ enum BrowserVideo {
         }
         return nil
     }
+    // «YouTube en la tele»: takes the YouTube tab (or opens one) to the given
+    // screen area and puts it in full screen there.
+    static func toScreen(_ area: CGRect, opened: Bool = false) -> String? {
+        let open = running()
+        if open.isEmpty {
+            guard !opened, let app = browsers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.0) }).first else {
+                return "No encuentro Brave ni Chrome en el Mac."
+            }
+            if #available(macOS 10.15, *) { NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) }
+            else { _ = try? NSWorkspace.shared.launchApplication(at: app, options: [], configuration: [:]) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { _ = toScreen(area, opened: true) }
+            return nil
+        }
+        let chosen = open.first { run(lookScript($0.name, javascript: nil)).0.map { $0 != "no" } ?? false } ?? open[0]
+        let box = "{\(Int(area.minX)), \(Int(area.minY)), \(Int(area.maxX)), \(Int(area.maxY))}"
+        let (answer, problem) = run("""
+            tell application \(quoted(chosen.name))
+            set wid to missing value
+            repeat with w in windows
+            set i to 0
+            repeat with t in tabs of w
+            set i to i + 1
+            if URL of t contains "youtube.com" then
+            set active tab index of w to i
+            set wid to id of w
+            exit repeat
+            end if
+            end repeat
+            if wid is not missing value then exit repeat
+            end repeat
+            if wid is missing value then
+            set nueva to make new window
+            set URL of active tab of nueva to "https://www.youtube.com"
+            set wid to id of nueva
+            end if
+            set target to window id wid
+            try
+            set bounds of target to \(box)
+            end try
+            set index of target to 1
+            activate
+            return URL of active tab of target
+            end tell
+            """)
+        if problem == "permiso" { return permission(chosen.name) }
+        if let problem = problem { return "No se pudo llevar YouTube a la tele: \(problem)" }
+        guard PhoneControls.allowed else { return PhoneControls.missing }
+        let watching = answer?.contains("/watch") ?? false
+        DispatchQueue.main.asyncAfter(deadline: .now() + (watching ? 1.2 : 2.5)) {
+            if watching, !javascriptOff, run(script(chosen.name, javascript: "document.fullscreenElement?'1':'0'")).0 == "1" { return }
+            chosen.app.activate(options: [.activateIgnoringOtherApps])
+            for down in [true, false] {
+                // On a video, YouTube's F; elsewhere the browser's full screen (Ctrl+Cmd+F).
+                let event = CGEvent(keyboardEventSource: nil, virtualKey: 3, keyDown: down)
+                if !watching { event?.flags = [.maskCommand, .maskControl] }
+                event?.post(tap: .cghidEventTap)
+            }
+        }
+        return nil
+    }
     static func permission(_ name: String) -> String {
         "Falta el permiso para que PRISON DISPLAY controle \(name): en el Mac, Ajustes → Privacidad y seguridad → Automatización."
     }
@@ -641,6 +701,7 @@ enum PhoneRemotePage {
     <main id="mando" hidden>
     <div class="page" id="p-mando">
     <section><button class="power" id="negro" aria-label="Encender o apagar la tele"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.6 6.6a7.5 7.5 0 1 0 10.8 0"/></svg></button><div class="center" id="negroTexto"></div></section>
+    <section><button class="big" id="ytTele2"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>YouTube en la tele</button></section>
     <section><h2>Reproducción</h2><div class="row">
     <button class="big" data-media="anterior" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg></button>
     <button class="big" data-media="play" aria-label="Reproducir o pausar"><svg viewBox="0 0 24 24"><path d="M4 5l8 7-8 7z" fill="currentColor"/><path d="M16 5v14M20 5v14"/></svg></button>
@@ -666,6 +727,7 @@ enum PhoneRemotePage {
     <section><button id="original">Imagen original</button></section>
     </div>
     <div class="page" id="p-youtube">
+    <section><button class="big on" id="ytTele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8M10 9l5 2.5-5 2.5z"/></svg>YouTube en la tele</button></section>
     <section><h2 id="ytNavegador">YouTube</h2><div class="yttitulo" id="ytTitulo">…</div>
     <div class="bar" id="ytBarra"><i id="ytProgreso"></i></div><div class="tiempos"><span id="ytAhora"></span><span id="ytTotal"></span></div>
     <div class="row"><button class="big" data-yt="atras" aria-label="Atrás 10 segundos"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>10</span></button>
@@ -774,6 +836,7 @@ enum PhoneRemotePage {
     $('ytBuscarBoton').onclick=()=>{const t=$('ytBuscar').value.trim();if(t){orden('youtube','buscar:'+t);$('ytBuscar').value='';$('ytBuscar').blur()}};
     $('ytBuscar').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('ytBuscarBoton').onclick()}});
     $('ytAbrir').onclick=()=>orden('youtube','abrir');
+    $('ytTele').onclick=$('ytTele2').onclick=()=>orden('youtube','tele');
     $('orbita').onclick=()=>orden('orbita',s&&s.orbita?'no':'si');
     $('negroTras').onchange=()=>orden('negroTras',$('negroTras').value);
     $('bandas').onchange=()=>orden('bandas',$('bandas').value);
