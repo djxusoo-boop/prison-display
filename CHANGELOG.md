@@ -1,3 +1,8 @@
+## 0.4.54 · Flechas y OK para YouTube y Netflix, ratón sin retraso
+
+- Cruceta con **OK** en la pestaña Vídeo: las flechas mueven un marco morado entre los vídeos que enseña el navegador (YouTube o Netflix), bajando la página cuando hace falta; OK abre el marcado; la flecha curva vuelve a la página anterior.
+- El ratón del mando ya no se retrasa: el móvil manda un solo movimiento cada vez (los que llegan mientras tanto se suman) y el Mac lo mueve al momento, sin esperar a la app. Antes los movimientos se amontonaban y algunos se perdían.
+
 ## 0.4.53 · Pantalla completa y elegir navegador
 
 - Botón grande **Pantalla completa** para YouTube y Netflix (pestaña Vídeo, y en la pestaña Mando junto a «En la tele»): en un vídeo pone el vídeo a toda la pantalla; en el resto de páginas, el navegador entero. Pulsarlo otra vez lo quita.

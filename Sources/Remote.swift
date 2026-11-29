@@ -110,6 +110,8 @@ final class PhoneRemote {
     // Main thread: what the phone shows, and what it asks (a message back when it cannot be done).
     var status: () -> [String: Any] = { [:] }
     var perform: (String, String?) -> String? = { _, _ in nil }
+    // Pointer orders answered right away on the network queue (true = done).
+    var pointer: ((String, String) -> Bool)?
     // Orders sent many times a second (pointer, keys): answered without the whole state.
     static let lightOrders: Set<String> = ["raton", "rueda", "clic", "tecla", "texto", "media"]
     // The app's icon for the phone's home screen (PNG), when there is one.
@@ -233,6 +235,10 @@ final class PhoneRemote {
                 order = asked; value = body["valor"] as? String
             }
             let light = order.map { Self.lightOrders.contains($0) } ?? false
+            // The pointer goes straight from here, without waiting for the app.
+            if let order = order, let pointer = pointer, pointer(order, value ?? "") {
+                reply(exchange, PhoneRemoteHTTP.json(200, [:])); return
+            }
             DispatchQueue.main.async {
                 let message = order.flatMap { self.perform($0, value) }
                 var state: [String: Any] = light ? [:] : self.status()
@@ -323,6 +329,17 @@ enum PhoneControls {
             }
         }
     }
+    static func perform(_ order: String, _ text: String) {
+        switch order {
+        case "raton":
+            let d = text.split(separator: ",").compactMap { Double($0) }
+            guard d.count == 2, d.allSatisfy({ abs($0) <= 3000 }) else { return }
+            move(dx: d[0], dy: d[1])
+        case "rueda": if let amount = Int32(text), abs(amount) <= 3000 { scroll(amount) }
+        case "clic": if ["izquierdo", "derecho", "doble"].contains(text) { click(text) }
+        default: break
+        }
+    }
     static func scroll(_ amount: Int32) { post(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: amount, wheel2: 0, wheel3: 0)) }
     static let keys: [String: CGKeyCode] = ["intro": 36, "espacio": 49, "borrar": 51, "esc": 53, "tab": 48, "izquierda": 123, "derecha": 124, "abajo": 125, "arriba": 126, "f": 3]
     static func key(_ name: String) -> Bool {
@@ -377,6 +394,11 @@ enum BrowserVideo {
             }
         }
         func action(_ name: String) -> String? {
+            if name.hasPrefix("nav:") {
+                let way = String(name.dropFirst(4))
+                return ["arriba", "abajo", "izquierda", "derecha", "ok"].contains(way) ? BrowserVideo.navigation.replacingOccurrences(of: "DIRECCION", with: way) : nil
+            }
+            if name == "volver" { return "history.back()" }
             let video = "var v=document.querySelector('video');"
             if self == .netflix {
                 // Netflix's own player: changing the video's time directly breaks it.
@@ -413,11 +435,16 @@ enum BrowserVideo {
         var keys: [String: (CGKeyCode, Bool)] {
             self == .youtube
                 ? ["play": (40, false), "atras": (38, false), "adelante": (37, false), "siguiente": (45, true), "anterior": (35, true),
-                   "silencio": (46, false), "subtitulos": (8, false), "lento": (43, true), "rapido": (47, true), "pantalla": (3, false)]
-                : ["play": (49, false), "atras": (123, false), "adelante": (124, false), "silencio": (46, false), "saltar": (1, false), "pantalla": (3, false)]
+                   "silencio": (46, false), "subtitulos": (8, false), "lento": (43, true), "rapido": (47, true), "pantalla": (3, false),
+                   "nav:arriba": (126, false), "nav:abajo": (125, false), "nav:izquierda": (123, false), "nav:derecha": (124, false), "nav:ok": (36, false)]
+                : ["play": (49, false), "atras": (123, false), "adelante": (124, false), "silencio": (46, false), "saltar": (1, false), "pantalla": (3, false),
+                   "nav:arriba": (126, false), "nav:abajo": (125, false), "nav:izquierda": (123, false), "nav:derecha": (124, false), "nav:ok": (36, false)]
         }
     }
     static let browsers = [("com.brave.Browser", "Brave Browser"), ("com.google.Chrome", "Google Chrome")]
+    // Arrows and OK like a TV: a purple frame moves between the videos the
+    // page shows (pictures that are links) and OK opens the framed one.
+    static let navigation = "(function(d){var W=window,S=W.__pdSel;function vis(e){var r=e.getBoundingClientRect();return r.width>50&&r.height>30&&e.offsetParent!==null}var all=[].slice.call(document.querySelectorAll('a[href]')).filter(function(a){return a.querySelector('img')&&vis(a)});[].slice.call(document.querySelectorAll('[data-uia=play-button],[data-uia=player-skip-intro]')).forEach(function(b){if(vis(b))all.push(b)});function mark(e){if(W.__pdSel){W.__pdSel.style.outline=W.__pdOld||'';W.__pdSel.style.outlineOffset=''}W.__pdSel=e;W.__pdOld=e.style.outline;e.style.outline='5px solid #8f7cf6';e.style.outlineOffset='3px';e.scrollIntoView({block:'center',inline:'center',behavior:'smooth'});return 'ok'}if(d==='ok'){if(S&&document.contains(S)){S.click();return 'clic'}return 'nada'}if(!S||!document.contains(S)||!vis(S)){var b0=null,s0=1e9;all.forEach(function(e){var r=e.getBoundingClientRect();if(r.top<-5||r.top>innerHeight)return;var v=r.top*2+r.left;if(v<s0){s0=v;b0=e}});return b0?mark(b0):'nada'}var c=S.getBoundingClientRect(),cx=c.left+c.width/2,cy=c.top+c.height/2,best=null,bd=1e9;all.forEach(function(e){if(e===S||S.contains(e)||e.contains(S))return;var r=e.getBoundingClientRect(),x=r.left+r.width/2-cx,y=r.top+r.height/2-cy,a,b;if(d==='derecha'){a=x;b=y}else if(d==='izquierda'){a=-x;b=y}else if(d==='abajo'){a=y;b=x}else{a=-y;b=x}if(a<10)return;var s=a+Math.abs(b)*2.5;if(s<bd){bd=s;best=e}});if(best)return mark(best);W.scrollBy(0,d==='abajo'?innerHeight*0.6:(d==='arriba'?-innerHeight*0.6:0));return 'borde'})('DIRECCION')"
     // The videos the YouTube page shows (home, search, subscriptions, or the
     // ones beside the video being watched): id, title and channel.
     static let listing = "(function(){var out=[],seen={},now=(location.search.match(/v=([A-Za-z0-9_-]{11})/)||[])[1];document.querySelectorAll('a[href*=watch]').forEach(function(a){if(out.length>=40)return;var m=(a.getAttribute('href')||'').match(/v=([A-Za-z0-9_-]{11})/);if(!m||seen[m[1]]||m[1]===now)return;var r=a.closest('ytd-rich-item-renderer,ytd-video-renderer,ytd-compact-video-renderer,ytd-grid-video-renderer,ytd-playlist-video-renderer,yt-lockup-view-model,ytd-playlist-panel-video-renderer');if(!r)return;var te=r.querySelector('#video-title,h3 a,h3');var t=te?(te.getAttribute('title')||te.textContent||'').trim():'';if(!t)return;var c=null;r.querySelectorAll('a').forEach(function(x){var h=x.getAttribute('href')||'';if(!c&&(h.indexOf('/@')===0||h.indexOf('/channel/')===0)&&x.textContent.trim())c=x});if(!c)c=r.querySelector('.ytContentMetadataViewModelMetadataText,.yt-content-metadata-view-model__metadata-text');seen[m[1]]=1;out.push({i:m[1],t:t.slice(0,140),c:c?c.textContent.trim().slice(0,60):''})});return out})()"
@@ -486,7 +513,8 @@ enum BrowserVideo {
     private static var message: (String, Date)?
     private static var reading = false, pending = 0
     static func request(_ job: @escaping () -> String?) -> String? {
-        if pending >= 2 { return waiting }
+        // Too many taps at once: drop this one (the phone shows if the Mac is stuck).
+        if pending >= 3 { return nil }
         pending += 1
         queue.async {
             let answer = job()
@@ -866,6 +894,7 @@ enum PhoneRemotePage {
     nav button.on{background:none;color:var(--accent);font-weight:600}nav svg{width:25px;height:25px}
     .page{display:none}.page.on{display:block}
     body.nf .solo-yt,body:not(.nf) .solo-nf{display:none!important}
+    .cruz{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:300px;margin:0 auto}.cruz button{min-height:66px}.cruz .ok{border-radius:50%;background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
     .lista{display:flex;flex-direction:column;gap:10px}.lista button{display:flex;justify-content:flex-start;align-items:flex-start;gap:10px;padding:8px;text-align:left;min-height:0}
     .lista img{width:128px;height:72px;border-radius:10px;object-fit:cover;flex:none;background:#0b0d11}.lista b{display:block;font-size:15px;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.lista small{display:block;color:var(--dim);font-size:13px;margin-top:4px}
     .yttitulo{font-size:17px;font-weight:600;line-height:1.3;margin:0 2px 12px;min-height:22px}
@@ -917,6 +946,11 @@ enum PhoneRemotePage {
     <button class="big on" data-yt="play" id="ytPlay" aria-label="Reproducir o pausar"><svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg></button>
     <button class="big" data-yt="adelante" aria-label="Adelante 10 segundos"><span>10</span><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button></div>
     <div class="row" style="margin-top:10px"><button data-yt="anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg>Anterior</button><button data-yt="siguiente">Siguiente<svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/></svg></button></div></section>
+    <section><h2>Moverse por la página</h2><div class="cruz">
+    <button data-yt="volver" aria-label="Atrás"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button><button data-yt="nav:arriba" aria-label="Arriba"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button><span></span>
+    <button data-yt="nav:izquierda" aria-label="Izquierda"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><button class="ok" data-yt="nav:ok">OK</button><button data-yt="nav:derecha" aria-label="Derecha"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+    <span></span><button data-yt="nav:abajo" aria-label="Abajo"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><span></span></div>
+    <p class="nota">Las flechas mueven un marco morado por los vídeos del navegador; OK abre el marcado. La flecha curva vuelve a la página anterior.</p></section>
     <section class="solo-yt"><div class="chips" id="ytSecciones"><button data-yt="inicio">Inicio</button><button data-yt="suscripciones">Suscripciones</button><button data-yt="historial">Historial</button><button data-yt="despues">Ver más tarde</button></div>
     <h2 id="listaTitulo" style="margin-top:14px">Vídeos</h2><div class="lista" id="lista"></div><p class="nota" id="listaNota"></p></section>
     <section><h2>Vídeo</h2><div class="grid"><button data-yt="silencio" id="ytSilencio">Silenciar vídeo</button><button data-yt="subtitulos" class="solo-yt">Subtítulos</button><button data-yt="saltar" class="solo-nf">Saltar intro</button></div>
@@ -1006,10 +1040,13 @@ enum PhoneRemotePage {
     async function orden(o,v){try{const[c,j]=await pedir('/orden','POST',{orden:o,valor:v==null?null:String(v)});if(c===401)return estado();if(c===200){if(j.activa!==undefined)pinta(j);else if(j.aviso)aviso(j.aviso)}}catch(e){sinConexion()}}
     function rapido(o,v){pedir('/orden','POST',{orden:o,valor:String(v)}).then(([c,j])=>{if(c===401)return estado();if(j&&j.aviso)aviso(j.aviso)}).catch(sinConexion)}
     const pad=$('pad');let ult=null,mov=0,ini=0,dedos=0,ac={x:0,y:0,r:0},tm=null;
-    function vacia(){tm=null;if(ac.x||ac.y){rapido('raton',Math.round(ac.x)+','+Math.round(ac.y));ac.x=0;ac.y=0}if(ac.r){rapido('rueda',Math.round(ac.r));ac.r=0}}
+    let enVuelo=false;
+    function vacia(){tm=null;if(enVuelo)return;let o=null,v=null;
+    if(Math.round(ac.x)||Math.round(ac.y)){o='raton';v=Math.round(ac.x)+','+Math.round(ac.y);ac.x-=Math.round(ac.x);ac.y-=Math.round(ac.y)}else if(Math.round(ac.r)){o='rueda';v=String(Math.round(ac.r));ac.r=0}
+    if(!o)return;enVuelo=true;pedir('/orden','POST',{orden:o,valor:v}).catch(sinConexion).finally(()=>{enVuelo=false;if(Math.round(ac.x)||Math.round(ac.y)||Math.round(ac.r))vacia()})}
     pad.addEventListener('touchstart',e=>{e.preventDefault();if(e.touches.length===1){mov=0;ini=Date.now();dedos=1}else dedos=Math.max(dedos,e.touches.length);const t=e.touches[0];ult={x:t.clientX,y:t.clientY};pad.className='toca'},{passive:false});
     pad.addEventListener('touchmove',e=>{e.preventDefault();const t=e.touches[0];const dx=t.clientX-ult.x,dy=t.clientY-ult.y;ult={x:t.clientX,y:t.clientY};mov+=Math.abs(dx)+Math.abs(dy);
-    if(e.touches.length>1){ac.r+=dy*2}else{const v=Math.hypot(dx,dy),k=v>14?3.4:(v>6?2.3:1.4);ac.x+=dx*k;ac.y+=dy*k}if(!tm)tm=setTimeout(vacia,35)},{passive:false});
+    if(e.touches.length>1){ac.r+=dy*2}else{const v=Math.hypot(dx,dy),k=v>14?3.4:(v>6?2.3:1.4);ac.x+=dx*k;ac.y+=dy*k}if(!enVuelo)vacia()},{passive:false});
     pad.addEventListener('touchend',e=>{e.preventDefault();if(e.touches.length===0){pad.className='';if(mov<10&&Date.now()-ini<350)rapido('clic',dedos>1?'derecho':'izquierdo');dedos=0}},{passive:false});
     let actual='mando';function pestana(t){actual=t;if(t==='youtube')orden(sitio,'estado');for(const b of document.querySelectorAll('nav button'))b.className=b.dataset.tab===t?'on':'';for(const p of document.querySelectorAll('.page'))p.className='page'+(p.id==='p-'+t?' on':'');try{localStorage.setItem('pestana',t)}catch(e){}}
     for(const b of document.querySelectorAll('nav button'))b.onclick=()=>pestana(b.dataset.tab);

@@ -1405,6 +1405,10 @@ final class CorrectionPage: NSObject {
         remoteInfo.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
         remote.status = { [weak self] in self?.remoteStatus() ?? [:] }
         remote.perform = { [weak self] order, value in self?.remotePerform(order, value) }
+        remote.pointer = { order, value in
+            guard ["raton", "rueda", "clic"].contains(order), PhoneControls.allowed else { return false }
+            PhoneControls.perform(order, value); return true
+        }
         remote.icon = PhoneRemote.makeIcon()
         if remote.enabled, !CommandLine.arguments.contains("--layout-preview") { remote.start() }
         showRemote()
