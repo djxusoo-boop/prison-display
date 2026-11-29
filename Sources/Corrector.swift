@@ -1409,7 +1409,7 @@ final class CorrectionPage: NSObject {
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             let stats = PhoneControls.takeStats(), frames = self.engine.framesShown
-            if stats.moves > 0 { NSLog("PRISON ratón: %d movimientos en 2 s, espera máx %d ms, imágenes a la tele %d", stats.moves, stats.maxGap, frames - framesBefore) }
+            if stats.moves > 0 { NSLog("PRISON ratón: %d movimientos en 2 s, espera máx %d ms (el móvil paró como mucho %d ms), retraso extra medio %d ms y máx %d ms, imágenes a la tele %d", stats.moves, stats.maxGap, stats.sendGap, stats.lateAverage, stats.lateMax, frames - framesBefore) }
             framesBefore = frames
         }
         remote.pointer = { order, value in

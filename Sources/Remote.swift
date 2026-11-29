@@ -432,10 +432,12 @@ enum PhoneControls {
     }
     // Measured for the log: moves since the last look and the longest wait between two.
     private static var moves = 0, maxGap = 0.0, lastMove: Date?
-    static func takeStats() -> (moves: Int, maxGap: Int) {
+    private static var minOffset: Double?, lateSum = 0.0, lateMax = 0.0, timed = 0, sendGap = 0.0, lastSent: Double?
+    static func takeStats() -> (moves: Int, maxGap: Int, lateAverage: Int, lateMax: Int, sendGap: Int) {
         glideQueue.sync {
-            let out = (moves, Int(maxGap * 1000)); moves = 0; maxGap = 0
-            if let last = lastMove, Date().timeIntervalSince(last) > 0.5 { lastMove = nil }
+            let out = (moves, Int(maxGap * 1000), timed > 0 ? Int(lateSum / Double(timed)) : -1, Int(lateMax), Int(sendGap))
+            moves = 0; maxGap = 0; lateSum = 0; lateMax = 0; timed = 0; sendGap = 0
+            if let last = lastMove, Date().timeIntervalSince(last) > 0.5 { lastMove = nil; lastSent = nil }
             return out
         }
     }
@@ -445,10 +447,19 @@ enum PhoneControls {
             switch order {
             case "raton":
                 let d = text.split(whereSeparator: { $0 == "," || $0 == " " }).compactMap { Double($0) }
-                guard d.count == 2, d.allSatisfy({ $0.isFinite && abs($0) <= 3000 }) else { return }
+                guard d.count == 2 || d.count == 3, d[0].isFinite, d[1].isFinite, abs(d[0]) <= 3000, abs(d[1]) <= 3000 else { return }
                 let now = Date()
                 if let last = lastMove { maxGap = max(maxGap, now.timeIntervalSince(last)) }
                 lastMove = now; moves += 1
+                // With the phone's clock: how much later than the quickest one this move arrived.
+                if d.count == 3, d[2].isFinite {
+                    let offset = now.timeIntervalSince1970 * 1000 - d[2]
+                    if minOffset == nil || offset < minOffset! { minOffset = offset }
+                    let late = offset - (minOffset ?? offset)
+                    lateSum += late; lateMax = max(lateMax, late); timed += 1
+                    if let sent = lastSent { sendGap = max(sendGap, d[2] - sent) }
+                    lastSent = d[2]
+                }
                 owedX += d[0]; owedY += d[1]
                 if glider == nil {
                     let timer = DispatchSource.makeTimerSource(queue: glideQueue)
@@ -1208,7 +1219,7 @@ enum PhoneRemotePage {
     function porWs(t){if(wsListo&&ws&&ws.readyState===1){ws.send(t);return true}abreWs();return false}
     let enVuelo=false;
     function vacia(){tm=null;
-    if(wsListo){const x=Math.round(ac.x),y=Math.round(ac.y);if(x||y){if(porWs('m '+x+' '+y)){ac.x-=x;ac.y-=y}}const r=Math.round(ac.r);if(r&&porWs('r '+r))ac.r=0;if(!Math.round(ac.x)&&!Math.round(ac.y)&&!Math.round(ac.r))return}
+    if(wsListo){const x=Math.round(ac.x),y=Math.round(ac.y);if(x||y){if(porWs('m '+x+' '+y+' '+Date.now())){ac.x-=x;ac.y-=y}}const r=Math.round(ac.r);if(r&&porWs('r '+r))ac.r=0;if(!Math.round(ac.x)&&!Math.round(ac.y)&&!Math.round(ac.r))return}
     if(enVuelo)return;let o=null,v=null;
     if(Math.round(ac.x)||Math.round(ac.y)){o='raton';v=Math.round(ac.x)+','+Math.round(ac.y);ac.x-=Math.round(ac.x);ac.y-=Math.round(ac.y)}else if(Math.round(ac.r)){o='rueda';v=String(Math.round(ac.r));ac.r=0}
     if(!o)return;enVuelo=true;pedir('/orden','POST',{orden:o,valor:v}).catch(sinConexion).finally(()=>{enVuelo=false;if(Math.round(ac.x)||Math.round(ac.y)||Math.round(ac.r))vacia()})}

@@ -1,3 +1,7 @@
+## 0.4.58 · Medir cuánto tarda cada movimiento
+
+- Cada movimiento del ratón del mando lleva la hora del móvil y el registro del Mac anota cuánto más tarda en llegar que el más rápido. Con esto se vio que los tirones venían de la wifi del iMac: se quedaba parada unos 400 ms cada medio segundo (la wifi directa entre Mac que usan AirDrop y Handoff, saltando de canal). Con esa función apagada en el iMac mejora mucho; con cable de red al iMac se quita del todo.
+
 ## 0.4.57 · Medir el ratón del mando
 
 - El registro del Mac anota, mientras se usa el ratón del mando, cuántos movimientos llegan cada 2 segundos, la espera más larga entre dos y cuántas imágenes recibe la tele; y cuándo se abre la línea directa. El mando dice debajo del panel si el ratón va por la conexión directa.
