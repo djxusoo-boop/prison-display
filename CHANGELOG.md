@@ -2,6 +2,13 @@
 
 - Cada movimiento del ratón del mando lleva la hora del móvil y el registro del Mac anota cuánto más tarda en llegar que el más rápido. Con esto se vio que los tirones venían de la wifi del iMac: se quedaba parada unos 400 ms cada medio segundo (la wifi directa entre Mac que usan AirDrop y Handoff, saltando de canal). Con esa función apagada en el iMac mejora mucho; con cable de red al iMac se quita del todo.
 
+## Mando mejorado con DeepSeek (página, sobre la 0.4.59)
+- Hecho por los agentes investigador-mando y constructor-mando (~/Desktop/mando-deepseek), revisado por Claude.
+- VoiceOver ya no repite cada 2 s lo que no cambia; barra del vídeo grande y arrastrable; respuesta inmediata al tocar.
+- Mando: fila «Ahora» con volver, silencio, play y ±10 s; teclas del Mac en un desplegable.
+- Silencio, «Saltar intro» y «Volver» a la vista; buscar arriba; secciones en rejilla.
+- Ratón con cruceta, botones de página, velocidad y reintento; más contraste; apaisado; código que entra solo.
+
 ## 0.4.59
 - Volumen del vídeo (YouTube y Netflix) desde el mando: botones − y + con el porcentaje, y el del iMac al lado en la pestaña Vídeo.
 - Incluye el mando rediseñado, la luz de conexión y el botón «Empezar la corrección».
