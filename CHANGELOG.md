@@ -6,6 +6,8 @@
 - Cuatro pestañas: Mando, Vídeo, Ratón y Ajustes (Imagen, Tele, YouTube y Netflix, Tamaño).
 - Letras y botones más grandes, más contraste, botones con texto además del icono.
 - Botones grandes de YouTube y Netflix en el Mando: lo ponen en la tele y saltan a la pestaña Vídeo.
+- Línea de conexión arriba: «Conectado con el iMac · va bien (X ms)», «va lento» o «Sin conexión» con qué mirar.
+- Si la corrección está parada, botón grande «Empezar la corrección» en el Mando.
 - Avisos cortos abajo al pulsar ("Poniendo YouTube en la tele…"), lectura por VoiceOver y zoom con los dedos.
 
 ## 0.4.57 · Medir el ratón del mando

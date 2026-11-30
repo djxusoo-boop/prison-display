@@ -1092,17 +1092,19 @@ enum PhoneRemotePage {
     details h3{font-size:16px;margin:16px 0 10px;color:var(--dim);font-weight:600}
     #codigo{font-size:32px;letter-spacing:.3em;text-align:center;margin-bottom:12px}
     p{color:var(--dim);margin:0 0 12px;line-height:1.45}.nota{font-size:15px;margin:12px 2px 0}[hidden]{display:none!important}
+    .con{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;margin:-4px 2px 12px;line-height:1.35}.con:before{content:'';width:10px;height:10px;border-radius:50%;background:currentColor;flex:none}.con.bien{color:var(--ok)}.con.lenta{color:var(--warn)}.con.mal{background:rgba(255,112,112,.15);color:var(--red);padding:12px 14px;border-radius:16px;margin:0 0 12px}
     #toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 84px);background:#f5f6f8;color:#111;font-weight:700;font-size:17px;text-align:center;padding:14px 16px;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.5);opacity:0;transform:translateY(10px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:6}
     #toast.ve{opacity:1;transform:none}
     @media (prefers-reduced-motion:reduce){*{transition:none!important}}
     </style></head><body>
     <header><h1 id="tituloPagina">Mando</h1><button id="tamano" aria-label="Cambiar el tamaño de las letras">Aa</button><span class="pill" id="estado" role="status" aria-live="polite">Conectando…</span></header>
+    <div class="con" id="conexion" role="status" aria-live="polite">Conectando con el iMac…</div>
     <div id="aviso" role="alert"></div>
     <section id="entrar" hidden><h2>Código del mando</h2><p>Escribe el código de 6 cifras que sale en el Mac: PRISON DISPLAY → Corregir monitor → Mando en el iPhone, o en el icono de arriba.</p>
     <input id="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" aria-label="Código de 6 cifras"><button class="on" id="entrarBoton" style="min-height:64px">Entrar</button></section>
     <main id="mando" hidden>
     <div class="page" id="p-mando">
-    <section><button class="power" id="negro" aria-label="Encender o apagar la tele"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.6 6.6a7.5 7.5 0 1 0 10.8 0"/></svg></button><div class="center" id="negroTexto"></div></section>
+    <section><button class="power" id="negro" aria-label="Encender o apagar la tele"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.6 6.6a7.5 7.5 0 1 0 10.8 0"/></svg></button><div class="center" id="negroTexto"></div><button class="on" id="empezar" hidden style="margin-top:14px;min-height:64px">Empezar la corrección</button></section>
     <section><h2>¿Qué ponemos?<small>Lo abre en la tele a pantalla completa</small></h2><div class="tiles">
     <button class="tile yt" data-tele="youtube"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>YouTube</button>
     <button class="tile nf" data-tele="netflix"><svg viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M7 3l10 18"/></svg>Netflix</button></div>
@@ -1179,7 +1181,10 @@ enum PhoneRemotePage {
     </nav>
     <script>
     const $=id=>document.getElementById(id);let s=null,firma='',arrastrando=null,sitio='youtube';
-    async function pedir(url,metodo,cuerpo){const r=await fetch(url,{method:metodo,headers:{'X-Prison':'1','Content-Type':'application/json'},body:cuerpo?JSON.stringify(cuerpo):undefined,cache:'no-store'});let j={};try{j=await r.json()}catch(e){}return[r.status,j]}
+    let ultimaOk=0,fallos=0,ms=0;
+    function conexion(){const e=$('conexion');if(!ultimaOk&&!fallos)return;if(fallos>0||Date.now()-ultimaOk>9000){e.className='con mal';e.textContent='Sin conexión con el iMac · reintentando… Mira que el iPhone esté en la wifi de casa y que el iMac y PRISON DISPLAY estén encendidos.'}else if(ms>400){e.className='con lenta';e.textContent='Conectado con el iMac · va lento ('+ms+' ms): la wifi va cargada'}else{e.className='con bien';e.textContent='Conectado con el iMac · va bien ('+ms+' ms)'}}
+    setInterval(conexion,2000);
+    async function pedir(url,metodo,cuerpo){const t0=performance.now();let r;try{r=await fetch(url,{method:metodo,headers:{'X-Prison':'1','Content-Type':'application/json'},body:cuerpo?JSON.stringify(cuerpo):undefined,cache:'no-store'})}catch(e){fallos++;conexion();throw e}if(metodo==='GET')ms=Math.round(performance.now()-t0);fallos=0;ultimaOk=Date.now();conexion();let j={};try{j=await r.json()}catch(e){}return[r.status,j]}
     function aviso(t){$('aviso').textContent=t||''}
     let toastT=null;function toast(t){const e=$('toast');e.textContent=t;e.className='ve';clearTimeout(toastT);toastT=setTimeout(()=>e.className='',2600)}
     function marca(b,v){b.classList.toggle('on',!!v);b.setAttribute('aria-pressed',v?'true':'false')}
@@ -1198,8 +1203,8 @@ enum PhoneRemotePage {
     function pinta(j){s=j;$('entrar').hidden=true;$('mando').hidden=false;$('nav').hidden=false;
     const e=$('estado');if(!j.activa){e.textContent='Parada';e.className='pill warn'}else if(j.limpiando){e.textContent='Limpiando · '+j.limpiando+' min';e.className='pill warn'}else if(j.negro){e.textContent='Tele en negro';e.className='pill off'}else{e.textContent='Tele encendida';e.className='pill ok'}
     aviso(j.aviso||(j.permisoTeclado===false?'Para el ratón, el teclado y la reproducción falta el permiso de Accesibilidad para PRISON DISPLAY en el Mac.':''));
-    $('negro').className='power'+(j.negro?'':' on');$('negro').disabled=!j.activa;$('negro').setAttribute('aria-label',j.negro?'Encender la tele':'Poner la tele en negro');
-    $('negroTexto').textContent=!j.activa?'La corrección está parada: actívala en Ajustes → Tele':(j.negro?'La tele está en negro · toca para encenderla':'La tele está encendida · toca para ponerla en negro');
+    $('negro').className='power'+(j.negro?'':' on');$('empezar').hidden=!!j.activa;$('negro').disabled=!j.activa;$('negro').setAttribute('aria-label',j.negro?'Encender la tele':'Poner la tele en negro');
+    $('negroTexto').textContent=!j.activa?'La corrección está parada: pulsa el botón de abajo para ponerla en marcha':(j.negro?'La tele está en negro · toca para encenderla':'La tele está encendida · toca para ponerla en negro');
     const f=JSON.stringify([j.ajustes,j.senales,j.opcionesNegro,j.opcionesBandas,j.limpiezas]);
     if(f!==firma){firma=f;
     const a=$('ajustes');a.innerHTML='';(j.ajustes||[]).forEach((n,i)=>a.appendChild(boton(n.replace(' (sin cambios)',''),()=>{orden('ajuste',String(i));toast('Imagen: '+n.replace(' (sin cambios)',''))})));
@@ -1308,6 +1313,7 @@ enum PhoneRemotePage {
     $('negroTras').onchange=()=>orden('negroTras',$('negroTras').value);
     $('bandas').onchange=()=>orden('bandas',$('bandas').value);
     $('limpiar').onclick=()=>orden(s&&s.limpiando?'parar':'limpiar',$('limpiarMin').value);
+    $('empezar').onclick=()=>{orden('empezar');toast('Poniendo en marcha la corrección…')};
     $('correccion').onclick=()=>orden(s&&s.activa?'detener':'empezar');
     montaDeslizadores();
     ponSitio(guardado('sitio','youtube'));
