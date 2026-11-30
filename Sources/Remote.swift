@@ -1014,145 +1014,175 @@ enum PhoneRemotePage {
     }
     static let html = """
     <!doctype html><html lang="es"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Mando TV"><meta name="theme-color" content="#0f1115">
     <link rel="apple-touch-icon" href="/icono.png"><title>Mando de la tele</title>
     <style>
-    :root{color-scheme:dark;--bg:#0f1115;--card:#181b22;--card2:#22262f;--line:#2c313c;--text:#f3f4f6;--dim:#9aa1ad;--accent:#8f7cf6;--ok:#4cd08a;--warn:#ffb057;--red:#ff6b6b}
+    :root{color-scheme:dark;--bg:#0f1115;--card:#181b22;--card2:#252a34;--line:#353b47;--text:#f5f6f8;--dim:#b7bdc8;--accent:#8f7cf6;--accent2:#a99bff;--ok:#4cd08a;--warn:#ffb657;--red:#ff7070;--yt:#ff4e45;--nf:#e50914}
     *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
-    html,body{margin:0;background:var(--bg);color:var(--text);font:16px -apple-system,system-ui,sans-serif;overscroll-behavior:none}
-    body{padding:calc(env(safe-area-inset-top) + 10px) 14px calc(env(safe-area-inset-bottom) + 86px)}
-    header{display:flex;align-items:center;gap:10px;margin:4px 2px 10px}
-    header h1{font-size:21px;margin:0;flex:1}
-    #tamano{width:auto;min-height:36px;padding:4px 12px;border-radius:99px;font-weight:700;flex:none}
-    .pill{font-size:13px;font-weight:600;padding:6px 11px;border-radius:99px;background:var(--card2);color:var(--dim);white-space:nowrap}
-    .pill.ok{background:rgba(76,208,138,.16);color:var(--ok)}.pill.off{background:rgba(255,107,107,.14);color:var(--red)}.pill.warn{background:rgba(255,176,87,.14);color:var(--warn)}
-    #aviso{color:var(--warn);margin:0 2px 10px;font-size:14px;line-height:1.35}#aviso:empty{display:none}
-    section{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px;margin:0 0 12px}
-    h2{font-size:12px;letter-spacing:.08em;color:var(--dim);margin:0 0 10px;text-transform:uppercase;font-weight:600}
-    button{font:inherit;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:15px;min-height:52px;padding:10px;width:100%;display:flex;align-items:center;justify-content:center;gap:8px;transition:transform .08s,background .15s}
-    button:active{transform:scale(.95);background:#2c313c}
-    button.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
-    button:disabled{opacity:.35}
-    svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+    html,body{margin:0;background:var(--bg);color:var(--text);font:17px/1.35 -apple-system,system-ui,sans-serif;overscroll-behavior:none}
+    body{padding:calc(env(safe-area-inset-top) + 8px) 14px calc(env(safe-area-inset-bottom) + 96px)}
+    header{display:flex;align-items:center;gap:10px;margin:4px 2px 12px}
+    header h1{font-size:24px;margin:0;flex:1;font-weight:800}
+    #tamano{width:auto;min-height:44px;min-width:52px;padding:4px 12px;border-radius:99px;font-weight:800;flex:none;font-size:17px}
+    .pill{font-size:15px;font-weight:700;padding:8px 12px;border-radius:99px;background:var(--card2);color:var(--dim);white-space:nowrap;display:flex;align-items:center;gap:7px}
+    .pill:before{content:'';width:10px;height:10px;border-radius:50%;background:currentColor}
+    .pill.ok{background:rgba(76,208,138,.16);color:var(--ok)}.pill.off{background:rgba(255,112,112,.15);color:var(--red)}.pill.warn{background:rgba(255,182,87,.15);color:var(--warn)}
+    #aviso{color:#1a1200;background:var(--warn);border-radius:16px;padding:12px 14px;margin:0 0 12px;font-size:16px;font-weight:600;line-height:1.35}#aviso:empty{display:none}
+    section{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:16px;margin:0 0 14px}
+    h2{font-size:17px;color:var(--text);margin:0 0 12px;font-weight:700}
+    h2 small{display:block;font-size:15px;color:var(--dim);font-weight:400;margin-top:2px}
+    button{font:inherit;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:16px;min-height:56px;padding:10px;width:100%;display:flex;align-items:center;justify-content:center;gap:8px;transition:transform .08s,background .15s;touch-action:manipulation;font-weight:600}
+    button:active{transform:scale(.95);background:#323846}
+    button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+    button:disabled{opacity:.38}
+    :focus-visible{outline:3px solid var(--accent2);outline-offset:2px}
+    svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}
     .row{display:flex;gap:10px}.row>*{flex:1}
-    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px}
-    .chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:0 14px}.chips::-webkit-scrollbar{display:none}
-    .chips button{width:auto;white-space:nowrap;min-height:44px;padding:8px 15px;border-radius:99px;flex:none}
-    .power{width:104px;height:104px;border-radius:50%;margin:6px auto 8px;min-height:0;background:rgba(255,107,107,.12);border:2px solid rgba(255,107,107,.45);color:var(--red)}
-    .power.on{background:rgba(76,208,138,.14);border-color:rgba(76,208,138,.6);color:var(--ok)}
-    .power svg{width:44px;height:44px;stroke-width:2.4}
-    .center{text-align:center;color:var(--dim);font-size:14px}
-    .big{min-height:68px}.big svg{width:34px;height:34px}
-    .vol{display:flex;align-items:center;gap:10px}.vol button{width:68px;flex:none}
-    .bar{flex:1;height:12px;border-radius:99px;background:var(--card2);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
-    .ajuste{display:flex;align-items:center;gap:10px;margin:0 0 10px}.ajuste button{width:64px;flex:none;min-height:56px}.ajuste div{flex:1;text-align:center}.ajuste span{display:block;color:var(--dim);font-size:14px}.ajuste b{font-size:20px;font-variant-numeric:tabular-nums}
-    .slider{margin:6px 0 14px}.slider label{display:flex;justify-content:space-between;color:var(--dim);font-size:14px;margin-bottom:4px}.slider b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
-    input[type=range]{width:100%;accent-color:var(--accent);height:32px;margin:0}
-    #pad{height:calc(min(50vh,380px) / var(--z,1));border-radius:20px;background:radial-gradient(circle at 50% 40%,#1d212a,#14171d);border:1px solid var(--line);touch-action:none;display:flex;align-items:flex-end;justify-content:center;color:#5f6675;font-size:13px;padding:12px;text-align:center}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+    .chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:2px 16px}.chips::-webkit-scrollbar{display:none}
+    .chips button{width:auto;white-space:nowrap;min-height:48px;padding:8px 16px;border-radius:99px;flex:none}
+    .power{width:116px;height:116px;border-radius:50%;margin:4px auto 10px;min-height:0;background:rgba(255,112,112,.12);border:3px solid rgba(255,112,112,.5);color:var(--red)}
+    .power.on{background:rgba(76,208,138,.14);border-color:rgba(76,208,138,.65);color:var(--ok)}
+    .power svg{width:50px;height:50px;stroke-width:2.6}
+    .center{text-align:center;color:var(--dim);font-size:16px}
+    .tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .tile{min-height:112px;flex-direction:column;gap:6px;font-size:19px;font-weight:800;border-radius:20px}
+    .tile svg{width:44px;height:44px}.tile.yt svg{color:var(--yt)}.tile.nf svg{color:var(--nf);stroke-width:2.8}
+    .tile small{font-size:14px;font-weight:500;color:var(--dim)}
+    .ctl{flex-direction:column;gap:4px;font-size:14px;min-height:80px}.ctl svg{width:32px;height:32px}
+    .ctl.on{font-weight:700}
+    .vol{display:flex;align-items:center;gap:12px}.vol button{width:72px;flex:none;min-height:64px}
+    .bar{flex:1;height:14px;border-radius:99px;background:var(--card2);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
+    .ajuste{display:flex;align-items:center;gap:10px;margin:0 0 10px}.ajuste button{width:68px;flex:none;min-height:60px}.ajuste div{flex:1;text-align:center}.ajuste span{display:block;color:var(--dim);font-size:15px}.ajuste b{font-size:22px;font-variant-numeric:tabular-nums}
+    #pad{height:calc(min(52vh,400px) / var(--z,1));border-radius:22px;background:radial-gradient(circle at 50% 40%,#1f2430,#14171d);border:2px solid var(--line);touch-action:none;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:16px;padding:18px;text-align:center;line-height:1.5}
     #pad.toca{border-color:var(--accent)}
-    input[type=text],input[inputmode]{font:inherit;width:100%;padding:13px;border-radius:15px;border:1px solid var(--line);background:#0b0d11;color:var(--text);-webkit-user-select:text;user-select:text}
-    select{font:inherit;padding:11px 12px;border-radius:13px;border:1px solid var(--line);background:var(--card2);color:var(--text);min-width:150px}
-    .field{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:4px 0 12px}.field span{color:var(--text)}
-    .switch{width:58px;height:34px;border-radius:99px;background:var(--card2);border:1px solid var(--line);position:relative;flex:none;min-height:0;padding:0}
-    .switch:after{content:'';position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#9aa1ad;transition:left .15s}
-    .switch.on{background:var(--accent);border-color:var(--accent)}.switch.on:after{left:27px;background:#fff}
-    nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(15,17,21,.92);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:6px 6px calc(env(safe-area-inset-bottom) + 4px)}
-    nav button{background:none;border:none;flex-direction:column;gap:3px;font-size:11px;color:var(--dim);min-height:52px;padding:4px;border-radius:12px}
-    nav button.on{background:none;color:var(--accent);font-weight:600}nav svg{width:25px;height:25px}
+    input[type=text],input[inputmode]{font:inherit;width:100%;padding:14px;border-radius:16px;border:1px solid var(--line);background:#0b0d11;color:var(--text);-webkit-user-select:text;user-select:text;min-height:56px}
+    select{font:inherit;padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--card2);color:var(--text);min-width:150px;min-height:50px}
+    .field{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:4px 0 14px}.field span{color:var(--text)}
+    .switch{width:64px;height:38px;border-radius:99px;background:var(--card2);border:1px solid var(--line);position:relative;flex:none;min-height:0;padding:0}
+    .switch:after{content:'';position:absolute;top:3px;left:3px;width:30px;height:30px;border-radius:50%;background:#b7bdc8;transition:left .15s}
+    .switch.on{background:var(--accent);border-color:var(--accent)}.switch.on:after{left:29px;background:#fff}
+    nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(15,17,21,.95);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:6px 6px calc(env(safe-area-inset-bottom) + 4px);z-index:5}
+    nav button{background:none;border:none;flex-direction:column;gap:3px;font-size:13px;color:var(--dim);min-height:58px;padding:4px;border-radius:14px;font-weight:600}
+    nav button.on{background:rgba(143,124,246,.18);color:var(--accent2);font-weight:800}nav svg{width:27px;height:27px}
     .page{display:none}.page.on{display:block}
     body.nf .solo-yt,body:not(.nf) .solo-nf{display:none!important}
-    .cruz{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:300px;margin:0 auto}.cruz button{min-height:66px}.cruz .ok{border-radius:50%;background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
-    .lista{display:flex;flex-direction:column;gap:10px}.lista button{display:flex;justify-content:flex-start;align-items:flex-start;gap:10px;padding:8px;text-align:left;min-height:0}
-    .lista img{width:128px;height:72px;border-radius:10px;object-fit:cover;flex:none;background:#0b0d11}.lista b{display:block;font-size:15px;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.lista small{display:block;color:var(--dim);font-size:13px;margin-top:4px}
-    .yttitulo{font-size:17px;font-weight:600;line-height:1.3;margin:0 2px 12px;min-height:22px}
-    #ytBarra{height:14px;margin:4px 0 4px;cursor:pointer}.tiempos{display:flex;justify-content:space-between;color:var(--dim);font-size:13px;margin:0 2px 12px;font-variant-numeric:tabular-nums}
-    #codigo{font-size:30px;letter-spacing:.3em;text-align:center;margin-bottom:12px}
-    p{color:var(--dim);margin:0 0 12px;line-height:1.4}.nota{font-size:13px;margin:10px 2px 0}[hidden]{display:none!important}
+    .seg{display:flex;gap:4px;background:var(--card2);border:1px solid var(--line);border-radius:18px;padding:4px;margin:0 0 14px}
+    .seg button{border:none;background:none;min-height:52px;border-radius:14px;font-size:18px;font-weight:700;color:var(--dim)}
+    .seg button.on{background:var(--accent);color:#fff}
+    .seg svg{width:24px;height:24px}
+    .cruz{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:320px;margin:0 auto}.cruz button{min-height:74px}.cruz svg{width:34px;height:34px}
+    .cruz .ok{border-radius:50%;background:var(--accent);border-color:var(--accent);color:#fff;font-weight:800;font-size:20px}
+    .lista{display:flex;flex-direction:column;gap:10px}.lista button{display:flex;justify-content:flex-start;align-items:flex-start;gap:12px;padding:8px;text-align:left;min-height:0}
+    .lista img{width:136px;height:76px;border-radius:12px;object-fit:cover;flex:none;background:#0b0d11}.lista b{display:block;font-size:16px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.lista small{display:block;color:var(--dim);font-size:14px;margin-top:4px;font-weight:400}
+    .ahora small{color:var(--dim);font-size:15px;display:block;margin:0 2px 4px}
+    .yttitulo{font-size:19px;font-weight:700;line-height:1.3;margin:0 2px 12px;min-height:24px}
+    #ytBarra{height:18px;margin:4px 0 6px;cursor:pointer}.tiempos{display:flex;justify-content:space-between;color:var(--dim);font-size:15px;margin:0 2px 12px;font-variant-numeric:tabular-nums}
+    .reproductor{display:flex;align-items:center;gap:10px}.reproductor>button{flex:1}
+    #ytPlay{width:96px;height:96px;flex:none;border-radius:50%;min-height:0;flex-direction:column;gap:2px;font-size:13px}#ytPlay svg{width:38px;height:38px}
+    details{background:var(--card);border:1px solid var(--line);border-radius:22px;margin:0 0 14px;overflow:hidden}
+    summary{list-style:none;display:flex;align-items:center;gap:12px;padding:16px;font-size:18px;font-weight:700;min-height:64px;cursor:pointer}
+    summary::-webkit-details-marker{display:none}
+    summary:after{content:'';margin-left:auto;width:11px;height:11px;border-right:3px solid var(--dim);border-bottom:3px solid var(--dim);transform:rotate(45deg);transition:transform .15s}
+    details[open] summary:after{transform:rotate(-135deg)}
+    summary small{display:block;font-size:14px;color:var(--dim);font-weight:400}
+    details>div{padding:0 16px 16px}
+    details h3{font-size:16px;margin:16px 0 10px;color:var(--dim);font-weight:600}
+    #codigo{font-size:32px;letter-spacing:.3em;text-align:center;margin-bottom:12px}
+    p{color:var(--dim);margin:0 0 12px;line-height:1.45}.nota{font-size:15px;margin:12px 2px 0}[hidden]{display:none!important}
+    #toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 84px);background:#f5f6f8;color:#111;font-weight:700;font-size:17px;text-align:center;padding:14px 16px;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.5);opacity:0;transform:translateY(10px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:6}
+    #toast.ve{opacity:1;transform:none}
+    @media (prefers-reduced-motion:reduce){*{transition:none!important}}
     </style></head><body>
-    <header><h1>Mando</h1><button id="tamano" aria-label="Cambiar el tamaño">Aa</button><span class="pill" id="estado">Conectando…</span></header>
-    <div id="aviso"></div>
-    <section id="entrar" hidden><h2>Código</h2><p>Escribe el código de 6 cifras que sale en el Mac: PRISON DISPLAY → Corregir monitor → Mando en el iPhone, o en el icono de arriba.</p>
-    <input id="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000"><button class="big on" id="entrarBoton">Entrar</button></section>
+    <header><h1 id="tituloPagina">Mando</h1><button id="tamano" aria-label="Cambiar el tamaño de las letras">Aa</button><span class="pill" id="estado" role="status" aria-live="polite">Conectando…</span></header>
+    <div id="aviso" role="alert"></div>
+    <section id="entrar" hidden><h2>Código del mando</h2><p>Escribe el código de 6 cifras que sale en el Mac: PRISON DISPLAY → Corregir monitor → Mando en el iPhone, o en el icono de arriba.</p>
+    <input id="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" aria-label="Código de 6 cifras"><button class="on" id="entrarBoton" style="min-height:64px">Entrar</button></section>
     <main id="mando" hidden>
     <div class="page" id="p-mando">
     <section><button class="power" id="negro" aria-label="Encender o apagar la tele"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.6 6.6a7.5 7.5 0 1 0 10.8 0"/></svg></button><div class="center" id="negroTexto"></div></section>
-    <section><h2>En la tele</h2><div class="row"><button class="big" data-tele="youtube"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>YouTube</button><button class="big" data-tele="netflix"><svg viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M7 3l10 18"/></svg>Netflix</button></div>
-    <button id="pantallaMando" style="margin-top:10px"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><span id="pantallaTexto">Pantalla completa</span></button></section>
+    <section><h2>¿Qué ponemos?<small>Lo abre en la tele a pantalla completa</small></h2><div class="tiles">
+    <button class="tile yt" data-tele="youtube"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>YouTube</button>
+    <button class="tile nf" data-tele="netflix"><svg viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M7 3l10 18"/></svg>Netflix</button></div>
+    <button id="pantallaMando" style="margin-top:12px"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><span id="pantallaTexto">Pantalla completa</span></button></section>
     <section><h2>Reproducción</h2><div class="row">
-    <button class="big" data-media="anterior" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg></button>
-    <button class="big" data-media="play" aria-label="Reproducir o pausar"><svg viewBox="0 0 24 24"><path d="M4 5l8 7-8 7z" fill="currentColor"/><path d="M16 5v14M20 5v14"/></svg></button>
-    <button class="big" data-media="siguiente" aria-label="Siguiente"><svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/></svg></button></div></section>
-    <section><h2>Volumen del Mac</h2><div class="vol">
-    <button data-vol="-" aria-label="Bajar volumen"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="bar"><i id="volBar"></i></div>
-    <button data-vol="+" aria-label="Subir volumen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
-    <div class="row" style="margin-top:10px"><button id="silencio"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l4 6M21 9l-4 6"/></svg><span>Silenciar</span></button></div></section>
-    <section><h2>Imagen</h2><div class="chips" id="ajustes"></div>
-    <div class="vol" style="margin-top:12px"><button data-brillo="-1" aria-label="Menos brillo"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="center" style="flex:1;color:var(--text)" id="brilloTexto">Brillo</div><button data-brillo="+1" aria-label="Más brillo"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div></section>
-    </div>
-    <div class="page" id="p-raton">
-    <section><div id="pad">Desliza para mover · toca para hacer clic · dos dedos: desplazar, y tocar con dos dedos: clic derecho</div>
-    <div class="row" style="margin-top:10px"><button data-clic="izquierdo">Clic</button><button data-clic="doble">Doble clic</button><button data-clic="derecho">Clic derecho</button></div><p class="nota" id="padEstado">Conectando el ratón…</p></section>
-    <section><h2>Teclado</h2><div class="row"><input type="text" id="texto" placeholder="Escribe aquí" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button style="flex:none;width:96px" id="enviarTexto" class="on">Enviar</button></div>
-    <div class="grid" style="margin-top:10px"><button data-tecla="espacio">Espacio</button><button data-tecla="intro">Intro</button><button data-tecla="borrar">Borrar</button><button data-tecla="esc">Esc</button><button data-tecla="tab">Tab</button><button data-tecla="f">Pantalla completa</button></div>
-    <div class="row" style="margin-top:8px"><button data-tecla="izquierda" aria-label="Izquierda">←</button><button data-tecla="arriba" aria-label="Arriba">↑</button><button data-tecla="abajo" aria-label="Abajo">↓</button><button data-tecla="derecha" aria-label="Derecha">→</button></div>
-    <p class="nota">«Pantalla completa» pulsa la F: en YouTube y la mayoría de vídeos pone o quita la pantalla completa.</p></section>
-    </div>
-    <div class="page" id="p-imagen">
-    <section><h2>Ajuste</h2><div class="chips" id="ajustes2"></div></section>
-    <section id="deslizadores"></section>
-    <section><button id="original">Imagen original</button></section>
+    <button class="ctl" data-media="anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg>Anterior</button>
+    <button class="ctl" data-media="play"><svg viewBox="0 0 24 24"><path d="M4 5l8 7-8 7z" fill="currentColor"/><path d="M16 5v14M20 5v14"/></svg>Play / Pausa</button>
+    <button class="ctl" data-media="siguiente"><svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/></svg>Siguiente</button></div></section>
+    <section><h2>Volumen</h2><div class="vol">
+    <button data-vol="-" aria-label="Bajar el volumen"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="bar" role="img" aria-label="Nivel de volumen"><i id="volBar"></i></div>
+    <button data-vol="+" aria-label="Subir el volumen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+    <button id="silencio" style="margin-top:12px"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l4 6M21 9l-4 6"/></svg><span>Silenciar</span></button></section>
     </div>
     <div class="page" id="p-youtube">
-    <div class="chips" id="sitios" style="margin-bottom:12px"><button data-sitio="youtube">YouTube</button><button data-sitio="netflix">Netflix</button></div>
-    <section><button class="big on" id="ytTele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8M10 9l5 2.5-5 2.5z"/></svg><span id="ytTeleTexto">YouTube en la tele</span></button>
-    <button class="big" data-yt="pantalla" style="margin-top:10px"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Pantalla completa</button>
-    <h2 style="margin-top:14px">Navegador</h2><div class="row" id="navegadores"><button data-nav="">Automático</button><button data-nav="brave">Brave</button><button data-nav="chrome">Chrome</button></div></section>
-    <section><h2 id="ytNavegador">YouTube</h2><div class="yttitulo" id="ytTitulo">…</div>
-    <div class="bar" id="ytBarra"><i id="ytProgreso"></i></div><div class="tiempos"><span id="ytAhora"></span><span id="ytTotal"></span></div>
-    <div class="row"><button class="big" data-yt="atras" aria-label="Atrás 10 segundos"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>10</span></button>
-    <button class="big on" data-yt="play" id="ytPlay" aria-label="Reproducir o pausar"><svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg></button>
-    <button class="big" data-yt="adelante" aria-label="Adelante 10 segundos"><span>10</span><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button></div>
-    <div class="row" style="margin-top:10px"><button data-yt="anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg>Anterior</button><button data-yt="siguiente">Siguiente<svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/></svg></button></div></section>
-    <section><h2>Moverse por la página</h2><div class="cruz">
-    <button data-yt="volver" aria-label="Atrás"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button><button data-yt="nav:arriba" aria-label="Arriba"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button><span></span>
+    <div class="seg" id="sitios" role="tablist"><button data-sitio="youtube" role="tab">YouTube</button><button data-sitio="netflix" role="tab">Netflix</button></div>
+    <section class="ahora"><small id="ytNavegador">YouTube</small><div class="yttitulo" id="ytTitulo" aria-live="polite">…</div>
+    <div class="bar" id="ytBarra" role="slider" aria-label="Ir a un momento del vídeo"><i id="ytProgreso"></i></div><div class="tiempos"><span id="ytAhora"></span><span id="ytTotal"></span></div>
+    <div class="reproductor"><button class="ctl" data-yt="atras"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>−10 s</button>
+    <button class="on" data-yt="play" id="ytPlay" aria-label="Reproducir o pausar"><svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg></button>
+    <button class="ctl" data-yt="adelante"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>+10 s</button></div>
+    <div class="row" style="margin-top:12px"><button data-yt="anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg>Anterior</button><button data-yt="siguiente">Siguiente<svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/></svg></button></div>
+    <div class="row" style="margin-top:10px"><button id="ytTele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8"/></svg><span id="ytTeleTexto">En la tele</span></button>
+    <button data-yt="pantalla"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Pantalla completa</button></div>
+    <p class="nota" id="ytNota"></p></section>
+    <section class="solo-yt"><h2>Elegir vídeo</h2><div class="chips" id="ytSecciones"><button data-yt="inicio">Inicio</button><button data-yt="suscripciones">Suscripciones</button><button data-yt="historial">Historial</button><button data-yt="despues">Ver más tarde</button></div>
+    <h2 id="listaTitulo" style="margin-top:16px">Vídeos</h2><div class="lista" id="lista"></div><p class="nota" id="listaNota"></p></section>
+    <section><h2 id="buscarTitulo">Buscar en YouTube</h2><div class="row"><input type="text" id="ytBuscar" placeholder="Canción, vídeo, canal…" aria-label="Qué buscar" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button style="flex:none;width:100px" id="ytBuscarBoton" class="on">Buscar</button></div>
+    <button id="ytAbrir" style="margin-top:10px">Abrir YouTube</button></section>
+    <section><h2>Moverse por la pantalla<small>Las flechas mueven un marco morado por la tele; OK lo abre</small></h2><div class="cruz">
+    <button data-yt="volver" aria-label="Volver a la página anterior"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button><button data-yt="nav:arriba" aria-label="Arriba"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button><span></span>
     <button data-yt="nav:izquierda" aria-label="Izquierda"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><button class="ok" data-yt="nav:ok">OK</button><button data-yt="nav:derecha" aria-label="Derecha"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
-    <span></span><button data-yt="nav:abajo" aria-label="Abajo"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><span></span></div>
-    <p class="nota">Las flechas mueven un marco morado por los vídeos del navegador; OK abre el marcado. La flecha curva vuelve a la página anterior.</p></section>
-    <section class="solo-yt"><div class="chips" id="ytSecciones"><button data-yt="inicio">Inicio</button><button data-yt="suscripciones">Suscripciones</button><button data-yt="historial">Historial</button><button data-yt="despues">Ver más tarde</button></div>
-    <h2 id="listaTitulo" style="margin-top:14px">Vídeos</h2><div class="lista" id="lista"></div><p class="nota" id="listaNota"></p></section>
-    <section><h2>Vídeo</h2><div class="grid"><button data-yt="silencio" id="ytSilencio">Silenciar vídeo</button><button data-yt="subtitulos" class="solo-yt">Subtítulos</button><button data-yt="saltar" class="solo-nf">Saltar intro</button></div>
-    <div class="vol solo-yt" style="margin-top:10px"><button data-yt="lento" aria-label="Más lento"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="center" style="flex:1;color:var(--text)" id="ytVelocidad">Velocidad</div><button data-yt="rapido" aria-label="Más rápido"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div></section>
-    <section class="solo-nf"><h2>Netflix</h2><div class="field"><span>Perfil de Chrome</span><select id="perfilChrome"></select></div>
-    <div class="field"><span>Perfil de Netflix</span><input type="text" id="perfilNetflix" style="max-width:170px" autocomplete="off" autocorrect="off" spellcheck="false"></div>
-    <p class="nota">«Netflix en la tele» abre Netflix en ese perfil de Chrome y entra solo en ese perfil de Netflix.</p></section>
-    <section><h2 id="buscarTitulo">Buscar en YouTube</h2><div class="row"><input type="text" id="ytBuscar" placeholder="Canción, vídeo, canal…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button style="flex:none;width:96px" id="ytBuscarBoton" class="on">Buscar</button></div>
-    <button id="ytAbrir" style="margin-top:10px">Abrir YouTube</button><p class="nota" id="ytNota"></p></section>
+    <span></span><button data-yt="nav:abajo" aria-label="Abajo"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><span></span></div></section>
+    <details><summary><div>Más controles<small>Silencio, subtítulos, velocidad</small></div></summary><div>
+    <div class="grid"><button data-yt="silencio" id="ytSilencio">Silenciar vídeo</button><button data-yt="subtitulos" class="solo-yt">Subtítulos</button><button data-yt="saltar" class="solo-nf">Saltar intro</button></div>
+    <div class="vol solo-yt" style="margin-top:12px"><button data-yt="lento" aria-label="Más lento"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="center" style="flex:1;color:var(--text)" id="ytVelocidad">Velocidad</div><button data-yt="rapido" aria-label="Más rápido"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div></div></details>
     </div>
-    <div class="page" id="p-tele">
-    <section><h2>Señal a la tele</h2><div class="grid" id="senales"></div></section>
-    <section><h2>Cuidar el plasma</h2>
-    <div class="field"><span>Mover la imagen poco a poco</span><button class="switch" id="orbita" aria-label="Mover la imagen poco a poco"></button></div>
-    <div class="field"><span>Negro si no cambia en</span><select id="negroTras"></select></div>
-    <div class="field"><span>Bandas de los lados</span><select id="bandas"></select></div>
-    <div class="field"><span>Duración de la limpieza</span><select id="limpiarMin"></select></div>
-    <button id="limpiar">Limpiar marcas</button></section>
-    <section><h2>Corrección</h2><button id="correccion">…</button></section>
-    <section><h2>Tamaño del mando</h2><div class="grid" id="tamanos"></div><p class="nota">También puedes cambiarlo con el botón «Aa» de arriba.</p></section>
+    <div class="page" id="p-raton">
+    <section><div id="pad">Desliza un dedo para mover<br>Toca para hacer clic<br>Dos dedos: subir y bajar la página</div>
+    <div class="row" style="margin-top:12px"><button data-clic="izquierdo">Clic</button><button data-clic="doble">Doble clic</button><button data-clic="derecho">Clic derecho</button></div><p class="nota" id="padEstado">Conectando el ratón…</p></section>
+    <section><h2>Escribir</h2><div class="row"><input type="text" id="texto" placeholder="Escribe aquí" aria-label="Texto para escribir en el Mac" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button style="flex:none;width:100px" id="enviarTexto" class="on">Enviar</button></div>
+    <div class="grid" style="margin-top:12px"><button data-tecla="intro">Intro</button><button data-tecla="borrar">Borrar</button><button data-tecla="espacio">Espacio</button><button data-tecla="esc">Esc</button><button data-tecla="tab">Tab</button><button data-tecla="f">Tecla F</button></div>
+    <div class="row" style="margin-top:10px"><button data-tecla="izquierda" aria-label="Flecha izquierda"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><button data-tecla="arriba" aria-label="Flecha arriba"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button><button data-tecla="abajo" aria-label="Flecha abajo"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><button data-tecla="derecha" aria-label="Flecha derecha"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div></section>
+    </div>
+    <div class="page" id="p-ajustes">
+    <details open><summary><div>Imagen<small>Brillo, contraste, color…</small></div></summary><div>
+    <div class="chips" id="ajustes"></div>
+    <h3>Ajustes finos</h3><div id="deslizadores"></div>
+    <button id="original">Volver a la imagen original</button></div></details>
+    <details><summary><div>Tele<small>Señal, cuidar el plasma, corrección</small></div></summary><div>
+    <h3 style="margin-top:0">Señal a la tele</h3><div class="grid" id="senales"></div>
+    <h3>Cuidar el plasma</h3>
+    <div class="field"><span>Mover la imagen poco a poco</span><button class="switch" id="orbita" role="switch" aria-label="Mover la imagen poco a poco"></button></div>
+    <div class="field"><span>Negro si no cambia en</span><select id="negroTras" aria-label="Negro si no cambia en"></select></div>
+    <div class="field"><span>Bandas de los lados</span><select id="bandas" aria-label="Bandas de los lados"></select></div>
+    <div class="field"><span>Duración de la limpieza</span><select id="limpiarMin" aria-label="Duración de la limpieza"></select></div>
+    <button id="limpiar">Limpiar marcas</button>
+    <h3>Corrección</h3><button id="correccion">…</button></div></details>
+    <details><summary><div>YouTube y Netflix<small>Navegador y perfiles</small></div></summary><div>
+    <h3 style="margin-top:0">Navegador para YouTube</h3><div class="row" data-navsitio="youtube"><button data-nav="">Automático</button><button data-nav="brave">Brave</button><button data-nav="chrome">Chrome</button></div>
+    <h3>Navegador para Netflix</h3><div class="row" data-navsitio="netflix"><button data-nav="">Automático</button><button data-nav="brave">Brave</button><button data-nav="chrome">Chrome</button></div>
+    <h3>Netflix</h3><div class="field"><span>Perfil de Chrome</span><select id="perfilChrome" aria-label="Perfil de Chrome"><option value="Default">Principal</option></select></div>
+    <div class="field"><span>Perfil de Netflix</span><input type="text" id="perfilNetflix" style="max-width:170px" aria-label="Perfil de Netflix" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+    <p class="nota">El botón Netflix abre Netflix en ese perfil de Chrome y entra solo en ese perfil de Netflix.</p></div></details>
+    <details><summary><div>Tamaño del mando<small>Letras y botones más grandes</small></div></summary><div>
+    <div class="grid" id="tamanos"></div><p class="nota">También puedes cambiarlo con el botón «Aa» de arriba.</p></div></details>
     </div>
     </main>
+    <div id="toast" role="status" aria-live="polite"></div>
     <nav id="nav" hidden>
     <button data-tab="mando"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="8" r="2"/><path d="M10 14h4M10 17h4"/></svg>Mando</button>
-    <button data-tab="raton"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/></svg>Ratón</button>
-    <button data-tab="imagen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Imagen</button>
     <button data-tab="youtube"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>Vídeo</button>
-    <button data-tab="tele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8"/></svg>Tele</button>
+    <button data-tab="raton"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/></svg>Ratón</button>
+    <button data-tab="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Ajustes</button>
     </nav>
     <script>
     const $=id=>document.getElementById(id);let s=null,firma='',arrastrando=null,sitio='youtube';
     async function pedir(url,metodo,cuerpo){const r=await fetch(url,{method:metodo,headers:{'X-Prison':'1','Content-Type':'application/json'},body:cuerpo?JSON.stringify(cuerpo):undefined,cache:'no-store'});let j={};try{j=await r.json()}catch(e){}return[r.status,j]}
     function aviso(t){$('aviso').textContent=t||''}
+    let toastT=null;function toast(t){const e=$('toast');e.textContent=t;e.className='ve';clearTimeout(toastT);toastT=setTimeout(()=>e.className='',2600)}
+    function marca(b,v){b.classList.toggle('on',!!v);b.setAttribute('aria-pressed',v?'true':'false')}
     function sinConexion(){const e=$('estado');e.textContent='Sin conexión';e.className='pill off'}
     function boton(texto,accion){const b=document.createElement('button');b.textContent=texto;b.onclick=accion;return b}
     function opcion(valor,texto){const o=document.createElement('option');o.value=valor;o.textContent=texto;return o}
@@ -1160,53 +1190,54 @@ enum PhoneRemotePage {
     function textoValor(k,v){v=+v;if(k==='gamma')return(v/100).toFixed(2).replace('.',',');if(k==='temperatura')return v===0?'Neutra':(v<0?'Cálida '+(-v):'Fría '+v);if(k==='contraste'||k==='color')return v+' %';return(v>0?'+':'')+v}
     const valores={};let ultimoToque=0;
     function paso(k,a,b,dir){if(valores[k]===undefined)return;valores[k]=Math.max(a,Math.min(b,valores[k]+dir));arrastrando=k;ultimoToque=Date.now();$('v-'+k).textContent=textoValor(k,valores[k]);rapido('imagen',k+':'+valores[k])}
-    function montaDeslizadores(){const c=$('deslizadores');c.innerHTML='<h2>Ajustes finos</h2>';for(const[k,n,a,b]of deslizadores){const d=document.createElement('div');d.className='ajuste';
-    d.innerHTML='<button aria-label="Bajar '+n+'"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div><span>'+n+'</span><b id="v-'+k+'"></b></div><button aria-label="Subir '+n+'"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>';c.appendChild(d);
+    function montaDeslizadores(){const c=$('deslizadores');c.innerHTML='';for(const[k,n,a,b]of deslizadores){const d=document.createElement('div');d.className='ajuste';
+    d.innerHTML='<button aria-label="Bajar '+n+'"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div><span>'+n+'</span><b id="v-'+k+'" aria-live="polite"></b></div><button aria-label="Subir '+n+'"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>';c.appendChild(d);
     const[menos,mas]=d.querySelectorAll('button');for(const[bt,dir]of[[menos,-1],[mas,1]]){let espera=null,repite=null;const para=()=>{clearTimeout(espera);clearInterval(repite);espera=repite=null};
     bt.addEventListener('pointerdown',e=>{e.preventDefault();paso(k,a,b,dir);espera=setTimeout(()=>{repite=setInterval(()=>paso(k,a,b,dir),110)},450)});
     for(const ev of['pointerup','pointerleave','pointercancel'])bt.addEventListener(ev,para)}}}
     function pinta(j){s=j;$('entrar').hidden=true;$('mando').hidden=false;$('nav').hidden=false;
-    const e=$('estado');if(!j.activa){e.textContent='Corrección parada';e.className='pill warn'}else if(j.limpiando){e.textContent='Limpiando · '+j.limpiando+' min';e.className='pill warn'}else if(j.negro){e.textContent='Tele en negro';e.className='pill off'}else{e.textContent='Tele encendida';e.className='pill ok'}
+    const e=$('estado');if(!j.activa){e.textContent='Parada';e.className='pill warn'}else if(j.limpiando){e.textContent='Limpiando · '+j.limpiando+' min';e.className='pill warn'}else if(j.negro){e.textContent='Tele en negro';e.className='pill off'}else{e.textContent='Tele encendida';e.className='pill ok'}
     aviso(j.aviso||(j.permisoTeclado===false?'Para el ratón, el teclado y la reproducción falta el permiso de Accesibilidad para PRISON DISPLAY en el Mac.':''));
-    $('negro').className='power'+(j.negro?'':' on');$('negro').disabled=!j.activa;$('negroTexto').textContent=!j.activa?'Empieza la corrección para usarlo':(j.negro?'Tele en negro · toca para encenderla':'Tele encendida · toca para ponerla en negro');
+    $('negro').className='power'+(j.negro?'':' on');$('negro').disabled=!j.activa;$('negro').setAttribute('aria-label',j.negro?'Encender la tele':'Poner la tele en negro');
+    $('negroTexto').textContent=!j.activa?'La corrección está parada: actívala en Ajustes → Tele':(j.negro?'La tele está en negro · toca para encenderla':'La tele está encendida · toca para ponerla en negro');
     const f=JSON.stringify([j.ajustes,j.senales,j.opcionesNegro,j.opcionesBandas,j.limpiezas]);
     if(f!==firma){firma=f;
-    for(const id of['ajustes','ajustes2']){const a=$(id);a.innerHTML='';(j.ajustes||[]).forEach((n,i)=>a.appendChild(boton(n.replace(' (sin cambios)',''),()=>orden('ajuste',String(i)))))}
+    const a=$('ajustes');a.innerHTML='';(j.ajustes||[]).forEach((n,i)=>a.appendChild(boton(n.replace(' (sin cambios)',''),()=>{orden('ajuste',String(i));toast('Imagen: '+n.replace(' (sin cambios)',''))})));
     const g=$('senales');g.innerHTML='';(j.senales||[]).forEach(n=>g.appendChild(boton(n,()=>orden('senal',n))));
     const nt=$('negroTras');nt.innerHTML='';(j.opcionesNegro||[]).forEach(([n,m])=>nt.appendChild(opcion(m,n)));
     const bd=$('bandas');bd.innerHTML='';(j.opcionesBandas||[]).forEach((n,i)=>bd.appendChild(opcion(i,n)));
     const lm=$('limpiarMin');lm.innerHTML='';(j.limpiezas||[]).forEach(m=>lm.appendChild(opcion(m,m+' minutos')));lm.value='15'}
-    for(const id of['ajustes','ajustes2'])[...$(id).children].forEach((b,i)=>b.className=i===j.ajuste?'on':'');
-    [...$('senales').children].forEach(b=>b.className=b.textContent===j.senal?'on':'');
-    const im=j.imagen||{};$('brilloTexto').textContent='Brillo '+textoValor('brillo',im.brillo||0);
+    [...$('ajustes').children].forEach((b,i)=>marca(b,i===j.ajuste));
+    [...$('senales').children].forEach(b=>marca(b,b.textContent===j.senal));
+    const im=j.imagen||{};
     if(Date.now()-ultimoToque>1500)arrastrando=null;for(const[k]of deslizadores){if(arrastrando===k||im[k]===undefined)continue;valores[k]=im[k];$('v-'+k).textContent=textoValor(k,im[k])}
-    $('volBar').style.width=(j.volumen>=0?j.volumen:0)+'%';$('silencio').className=j.silencio?'on':'';$('silencio').querySelector('span').textContent=j.silencio?'Quitar el silencio':'Silenciar';
-    $('orbita').className='switch'+(j.orbita?' on':'');if(document.activeElement!==$('negroTras'))$('negroTras').value=String(j.negroTras);if(document.activeElement!==$('bandas'))$('bandas').value=String(j.bandas);
+    $('volBar').style.width=(j.volumen>=0?j.volumen:0)+'%';marca($('silencio'),j.silencio);$('silencio').querySelector('span').textContent=j.silencio?'Quitar el silencio':'Silenciar';
+    $('orbita').className='switch'+(j.orbita?' on':'');$('orbita').setAttribute('aria-checked',j.orbita?'true':'false');if(document.activeElement!==$('negroTras'))$('negroTras').value=String(j.negroTras);if(document.activeElement!==$('bandas'))$('bandas').value=String(j.bandas);
     $('limpiar').textContent=j.limpiando?'Parar la limpieza':'Limpiar marcas';$('limpiar').disabled=!j.activa;
     $('correccion').textContent=j.activa?'Detener la corrección':'Empezar la corrección';$('correccion').className=j.activa?'':'on';if(j.video&&j.video.sitio===sitio)pintaYT(j.video)}
     function hora(x){x=Math.max(0,Math.floor(x||0));const h=Math.floor(x/3600),m=Math.floor(x/60)%60,sg=x%60;return(h?h+':'+String(m).padStart(2,'0'):String(m))+':'+String(sg).padStart(2,'0')}
     let yt=null,ytDesde=0;
+    function pintaNav(x,pref){guarda('nav-'+x,pref);for(const b of document.querySelectorAll('[data-navsitio='+x+'] [data-nav]'))marca(b,b.dataset.nav===pref)}
     function pintaYT(y){yt=y;ytDesde=Date.now();const hay=y.pestana===true;
-    const n=nombreSitio();$('ytNavegador').textContent=y.navegador?n+' · '+y.navegador:n;
+    const n=nombreSitio();$('ytNavegador').textContent=hay?(y.navegador?'Ahora en '+n+' · '+y.navegador:n):n;
     $('ytTitulo').textContent=hay?(y.t||n):(y.navegador?'No hay ninguna pestaña de '+n+' abierta':'Brave y Chrome están cerrados');
     if(y.perfilesChrome&&y.perfilesChrome.length&&$('perfilChrome').options.length!==y.perfilesChrome.length){const c=$('perfilChrome');c.innerHTML='';y.perfilesChrome.forEach(([d,m])=>c.appendChild(opcion(d,m)));c.value=perfilChrome()}
-    for(const b of document.querySelectorAll('[data-yt=saltar]'))b.className='solo-nf'+(y.intro?' on':'');
-    for(const b of document.querySelectorAll('#ytSecciones button'))b.disabled=false;
-    for(const b of document.querySelectorAll('[data-yt=pantalla]'))b.disabled=!y.navegador;
-    if(y.preferido!==undefined)for(const b of document.querySelectorAll('[data-nav]'))b.className=b.dataset.nav===y.preferido?'on':'';pintaLista(y);
+    if(y.preferido!==undefined)pintaNav(sitio,y.preferido);pintaLista(y);
     for(const b of document.querySelectorAll('[data-yt]'))b.disabled=!hay;
-    $('ytPlay').innerHTML=y.p===false?'<svg viewBox="0 0 24 24"><path d="M7 4v16M17 4v16"/></svg>':'<svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg>';
-    $('ytSilencio').className=y.m?'on':'';$('ytSilencio').textContent=y.m?'Quitar el silencio':'Silenciar vídeo';
+    for(const b of document.querySelectorAll('[data-yt=saltar]'))marca(b,y.intro);
+    $('ytPlay').innerHTML=y.p===false?'<svg viewBox="0 0 24 24"><path d="M7 4v16M17 4v16"/></svg>Pausa':'<svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg>Play';
+    $('ytPlay').setAttribute('aria-label',y.p===false?'Pausar':'Reproducir');
+    marca($('ytSilencio'),y.m);$('ytSilencio').textContent=y.m?'Quitar el silencio':'Silenciar vídeo';
     $('ytVelocidad').textContent=y.r?'Velocidad '+String(y.r).replace('.',',')+'×':'Velocidad';
     $('ytBarra').style.visibility=y.d?'visible':'hidden';$('ytTotal').textContent=y.d?hora(y.d):'';ytReloj();
-    $('ytNota').textContent=y.aviso||(!y.navegador?'Abre '+n+' en Brave o en Chrome en el Mac, o pulsa «'+n+' en la tele».':(hay&&y.js===false?'Para ver el tiempo y manejar mejor el vídeo, en el Mac: '+y.navegador+' → menú Ver → Opciones para desarrolladores → «Permitir JavaScript de eventos de Apple». Mientras tanto el mando usa las teclas de '+n+'.':''))}
+    $('ytNota').textContent=y.aviso||(!y.navegador?'Pulsa «En la tele» para abrir '+n+' en la tele.':(!hay?'Pulsa «En la tele» para abrir '+n+'.':(y.js===false?'Para ver el tiempo y la lista, en el Mac: '+y.navegador+' → menú Ver → Opciones para desarrolladores → «Permitir JavaScript de eventos de Apple». Mientras tanto el mando usa las teclas.':'')))}
     let firmaLista='';
     function pintaLista(y){const l=y.lista||[];const f=l.map(x=>x.i).join(',');$('listaTitulo').textContent=y.d?'A continuación':'Vídeos';
-    $('listaNota').textContent=l.length?'Toca un vídeo para ponerlo en la tele.':(y.pestana===true&&y.js===false?'Para ver aquí la lista de vídeos hace falta «Permitir JavaScript de eventos de Apple» en el navegador del Mac.':(y.cargando?'Cargando…':'Abre una sección de arriba o busca abajo para ver los vídeos.'));
+    $('listaNota').textContent=l.length?'Toca un vídeo para ponerlo en la tele.':(y.pestana===true&&y.js===false?'Para ver aquí la lista de vídeos hace falta «Permitir JavaScript de eventos de Apple» en el navegador del Mac.':(y.cargando?'Cargando…':'Elige una sección de arriba o busca para ver los vídeos.'));
     if(f===firmaLista)return;firmaLista=f;const c=$('lista');c.innerHTML='';
     for(const x of l){const b=document.createElement('button');const im=document.createElement('img');im.loading='lazy';im.alt='';im.src='https://i.ytimg.com/vi/'+x.i+'/mqdefault.jpg';
     const d=document.createElement('div');const t=document.createElement('b');t.textContent=x.t;const ch=document.createElement('small');ch.textContent=x.c||'';d.appendChild(t);d.appendChild(ch);b.appendChild(im);b.appendChild(d);
-    b.onclick=()=>{orden('youtube','ver:'+x.i);aviso('Poniendo «'+x.t+'»…');setTimeout(()=>aviso(''),4000);window.scrollTo({top:0,behavior:'smooth'})};c.appendChild(b)}}
+    b.onclick=()=>{orden('youtube','ver:'+x.i);toast('Poniendo «'+x.t.slice(0,60)+'»');window.scrollTo({top:0,behavior:'smooth'})};c.appendChild(b)}}
     function ytReloj(){if(!yt||!yt.d){$('ytAhora').textContent='';return}const c=Math.min(yt.d,(yt.c||0)+(yt.p===false?(Date.now()-ytDesde)/1000*(yt.r||1):0));$('ytAhora').textContent=hora(c);$('ytProgreso').style.width=(c/yt.d*100)+'%'}
     setInterval(ytReloj,500);
     async function estado(){const[c,j]=await pedir('/estado','GET');if(c===401){$('mando').hidden=true;$('nav').hidden=true;$('entrar').hidden=false;const e=$('estado');e.textContent='Falta el código';e.className='pill warn';return}if(c===200)pinta(j)}
@@ -1227,55 +1258,60 @@ enum PhoneRemotePage {
     pad.addEventListener('touchmove',e=>{e.preventDefault();const t=e.touches[0];const dx=t.clientX-ult.x,dy=t.clientY-ult.y;ult={x:t.clientX,y:t.clientY};mov+=Math.abs(dx)+Math.abs(dy);
     if(e.touches.length>1){ac.r+=dy*2}else{const v=Math.hypot(dx,dy),k=v>14?3.4:(v>6?2.3:1.4);ac.x+=dx*k;ac.y+=dy*k}if(!enVuelo)vacia()},{passive:false});
     pad.addEventListener('touchend',e=>{e.preventDefault();if(e.touches.length===0){pad.className='';if(mov<10&&Date.now()-ini<350){const k=dedos>1?'derecho':'izquierdo';if(!porWs('c '+k))rapido('clic',k)}dedos=0}},{passive:false});
-    let actual='mando';function pestana(t){actual=t;if(t==='raton'){wsIntentos=0;abreWs()}if(t==='youtube')orden(sitio,'estado');for(const b of document.querySelectorAll('nav button'))b.className=b.dataset.tab===t?'on':'';for(const p of document.querySelectorAll('.page'))p.className='page'+(p.id==='p-'+t?' on':'');try{localStorage.setItem('pestana',t)}catch(e){}}
+    const nombres={mando:'Mando',youtube:'Vídeo',raton:'Ratón',ajustes:'Ajustes'};
+    let actual='mando';function pestana(t){if(!nombres[t])t=(t==='imagen'||t==='tele')?'ajustes':'mando';actual=t;$('tituloPagina').textContent=nombres[t];if(t==='raton'){wsIntentos=0;abreWs()}if(t==='youtube')orden(sitio,'estado');
+    for(const b of document.querySelectorAll('nav button')){const on=b.dataset.tab===t;b.className=on?'on':'';if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
+    for(const p of document.querySelectorAll('.page'))p.className='page'+(p.id==='p-'+t?' on':'');window.scrollTo(0,0);try{localStorage.setItem('pestana',t)}catch(e){}}
     for(const b of document.querySelectorAll('nav button'))b.onclick=()=>pestana(b.dataset.tab);
     const tamanos=[['Normal',1],['Grande',1.18],['Muy grande',1.36],['Enorme',1.6]];let tam=1.18;
     function ponTamano(z){tam=z;document.documentElement.style.zoom=z;document.documentElement.style.setProperty('--z',z);try{localStorage.setItem('tamano',String(z))}catch(e){}
-    [...$('tamanos').children].forEach((b,i)=>b.className=tamanos[i][1]===z?'on':'')}
+    [...$('tamanos').children].forEach((b,i)=>marca(b,tamanos[i][1]===z))}
     tamanos.forEach(([n,z])=>$('tamanos').appendChild(boton(n,()=>ponTamano(z))));
-    $('tamano').onclick=()=>{const i=tamanos.findIndex(t=>t[1]===tam);ponTamano(tamanos[(i+1)%tamanos.length][1])};
+    $('tamano').onclick=()=>{const i=tamanos.findIndex(t=>t[1]===tam);const n=tamanos[(i+1)%tamanos.length];ponTamano(n[1]);toast('Tamaño: '+n[0])};
     try{const g=parseFloat(localStorage.getItem('tamano'));if(tamanos.some(t=>t[1]===g))tam=g}catch(e){}ponTamano(tam);
-    let guardada='mando';try{guardada=localStorage.getItem('pestana')||'mando'}catch(e){}pestana(guardada);
     $('entrarBoton').onclick=async()=>{try{const[c,j]=await pedir('/entrar','POST',{codigo:$('codigo').value});if(c===200){$('codigo').value='';aviso('');estado()}else aviso(j.error||'No se pudo entrar.')}catch(e){sinConexion()}};
+    $('codigo').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('entrarBoton').onclick()}});
     $('negro').onclick=()=>orden(s&&s.negro?'encender':'negro');
     for(const b of document.querySelectorAll('[data-media]'))b.onclick=()=>rapido('media',b.dataset.media);
     for(const b of document.querySelectorAll('[data-vol]'))b.onclick=()=>orden('volumen',b.dataset.vol);
     $('silencio').onclick=()=>orden('silencio','');
-    for(const b of document.querySelectorAll('[data-brillo]'))b.onclick=()=>orden('brillo',b.dataset.brillo);
     for(const b of document.querySelectorAll('[data-clic]'))b.onclick=()=>rapido('clic',b.dataset.clic);
     for(const b of document.querySelectorAll('[data-tecla]'))b.onclick=()=>rapido('tecla',b.dataset.tecla);
-    $('enviarTexto').onclick=()=>{const t=$('texto').value;if(t){rapido('texto',t);$('texto').value=''}};
+    $('enviarTexto').onclick=()=>{const t=$('texto').value;if(t){rapido('texto',t);$('texto').value='';toast('Escrito en el Mac')}};
     $('texto').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('enviarTexto').onclick()}});
-    $('original').onclick=()=>orden('original','');
-    for(const b of document.querySelectorAll('[data-yt]'))b.onclick=()=>orden(sitio,b.dataset.yt);
+    $('original').onclick=()=>{orden('original','');toast('Imagen original')};
+    const avisos={pantalla:'Pantalla completa…',inicio:'Abriendo Inicio…',suscripciones:'Abriendo Suscripciones…',historial:'Abriendo Historial…',despues:'Abriendo Ver más tarde…',subtitulos:'Subtítulos',saltar:'Saltando la intro…'};
+    for(const b of document.querySelectorAll('[data-yt]'))b.onclick=()=>{orden(sitio,b.dataset.yt);if(avisos[b.dataset.yt])toast(avisos[b.dataset.yt])};
     $('ytBarra').onclick=e=>{const r=$('ytBarra').getBoundingClientRect();const f=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width));orden(sitio,'ir:'+f.toFixed(4))};
-    $('ytBuscarBoton').onclick=()=>{const t=$('ytBuscar').value.trim();if(t){orden(sitio,'buscar:'+t);$('ytBuscar').value='';$('ytBuscar').blur()}};
+    $('ytBuscarBoton').onclick=()=>{const t=$('ytBuscar').value.trim();if(t){orden(sitio,'buscar:'+t);$('ytBuscar').value='';$('ytBuscar').blur();toast('Buscando «'+t+'»…')}};
     $('ytBuscar').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('ytBuscarBoton').onclick()}});
-    $('ytAbrir').onclick=()=>orden(sitio,'abrir');
-    function guardado(k,d){try{return localStorage.getItem(k)||d}catch(e){return d}}
+    $('ytAbrir').onclick=()=>{orden(sitio,'abrir');toast('Abriendo '+nombreSitio()+'…')};
+    function guardado(k,d){try{const v=localStorage.getItem(k);return v===null?d:v}catch(e){return d}}
     function guarda(k,v){try{localStorage.setItem(k,v)}catch(e){}}
-    function perfilChrome(){return guardado('perfilChrome','Default')}
-    function perfilNetflix(){return guardado('perfilNetflix','Vanessa')}
-    function enLaTele(x){orden(x,x==='netflix'?'tele|'+perfilChrome()+'|'+perfilNetflix():'tele')}
+    function perfilChrome(){return guardado('perfilChrome','Default')||'Default'}
+    function perfilNetflix(){return guardado('perfilNetflix','Vanessa')||'Vanessa'}
+    function enLaTele(x){orden(x,x==='netflix'?'tele|'+perfilChrome()+'|'+perfilNetflix():'tele');toast('Poniendo '+(x==='netflix'?'Netflix':'YouTube')+' en la tele…')}
     $('ytTele').onclick=()=>enLaTele(sitio);
-    for(const b of document.querySelectorAll('[data-tele]'))b.onclick=()=>enLaTele(b.dataset.tele);
+    for(const b of document.querySelectorAll('[data-tele]'))b.onclick=()=>{ponSitio(b.dataset.tele);enLaTele(b.dataset.tele);pestana('youtube')};
     $('perfilChrome').onchange=()=>guarda('perfilChrome',$('perfilChrome').value);
     $('perfilNetflix').value=perfilNetflix();$('perfilNetflix').onchange=()=>guarda('perfilNetflix',$('perfilNetflix').value.trim()||'Vanessa');
     function nombreSitio(){return sitio==='netflix'?'Netflix':'YouTube'}
     function ponSitio(x){sitio=x==='netflix'?'netflix':'youtube';guarda('sitio',sitio);document.body.classList.toggle('nf',sitio==='netflix');
-    for(const b of document.querySelectorAll('[data-sitio]'))b.className=b.dataset.sitio===sitio?'on':'';const n=nombreSitio();
-    $('ytTeleTexto').textContent=n+' en la tele';$('pantallaTexto').textContent='Pantalla completa ('+n+')';$('buscarTitulo').textContent='Buscar en '+n;$('ytAbrir').textContent='Abrir '+n;$('ytBuscar').placeholder=sitio==='netflix'?'Serie, película…':'Canción, vídeo, canal…';
+    for(const b of document.querySelectorAll('[data-sitio]')){const on=b.dataset.sitio===sitio;b.className=on?'on':'';b.setAttribute('aria-selected',on?'true':'false')}const n=nombreSitio();
+    $('ytTeleTexto').textContent='En la tele';$('pantallaTexto').textContent='Pantalla completa de '+n;$('buscarTitulo').textContent='Buscar en '+n;$('ytAbrir').textContent='Abrir '+n;$('ytBuscar').placeholder=sitio==='netflix'?'Serie, película…':'Canción, vídeo, canal…';
     yt=null;$('ytTitulo').textContent='…';$('ytNavegador').textContent=n;$('ytNota').textContent='';if(actual==='youtube')orden(sitio,'estado')}
     for(const b of document.querySelectorAll('[data-sitio]'))b.onclick=()=>ponSitio(b.dataset.sitio);
-    for(const b of document.querySelectorAll('[data-nav]'))b.onclick=()=>{for(const o of document.querySelectorAll('[data-nav]'))o.className=o===b?'on':'';orden(sitio,'navegador:'+b.dataset.nav)};
-    $('pantallaMando').onclick=()=>orden(sitio,'pantalla');
-    ponSitio(guardado('sitio','youtube'));
+    for(const fila of document.querySelectorAll('[data-navsitio]')){const x=fila.dataset.navsitio;pintaNav(x,guardado('nav-'+x,''));
+    for(const b of fila.querySelectorAll('[data-nav]'))b.onclick=()=>{pintaNav(x,b.dataset.nav);orden(x,'navegador:'+b.dataset.nav);toast((x==='netflix'?'Netflix':'YouTube')+': '+b.textContent)}}
+    $('pantallaMando').onclick=()=>{orden(sitio,'pantalla');toast('Pantalla completa…')};
     $('orbita').onclick=()=>orden('orbita',s&&s.orbita?'no':'si');
     $('negroTras').onchange=()=>orden('negroTras',$('negroTras').value);
     $('bandas').onchange=()=>orden('bandas',$('bandas').value);
     $('limpiar').onclick=()=>orden(s&&s.limpiando?'parar':'limpiar',$('limpiarMin').value);
     $('correccion').onclick=()=>orden(s&&s.activa?'detener':'empezar');
     montaDeslizadores();
+    ponSitio(guardado('sitio','youtube'));
+    let guardada='mando';try{guardada=localStorage.getItem('pestana')||'mando'}catch(e){}pestana(guardada);
     estado().catch(sinConexion);
     function sondeo(){if(document.hidden)return;if(actual==='youtube')orden(sitio,'estado');else estado().catch(sinConexion)}
     setInterval(sondeo,2500);

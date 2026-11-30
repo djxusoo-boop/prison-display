@@ -2,6 +2,12 @@
 
 - Cada movimiento del ratón del mando lleva la hora del móvil y el registro del Mac anota cuánto más tarda en llegar que el más rápido. Con esto se vio que los tirones venían de la wifi del iMac: se quedaba parada unos 400 ms cada medio segundo (la wifi directa entre Mac que usan AirDrop y Handoff, saltando de canal). Con esa función apagada en el iMac mejora mucho; con cable de red al iMac se quita del todo.
 
+## Mando rediseñado (página, sobre la 0.4.58)
+- Cuatro pestañas: Mando, Vídeo, Ratón y Ajustes (Imagen, Tele, YouTube y Netflix, Tamaño).
+- Letras y botones más grandes, más contraste, botones con texto además del icono.
+- Botones grandes de YouTube y Netflix en el Mando: lo ponen en la tele y saltan a la pestaña Vídeo.
+- Avisos cortos abajo al pulsar ("Poniendo YouTube en la tele…"), lectura por VoiceOver y zoom con los dedos.
+
 ## 0.4.57 · Medir el ratón del mando
 
 - El registro del Mac anota, mientras se usa el ratón del mando, cuántos movimientos llegan cada 2 segundos, la espera más larga entre dos y cuántas imágenes recibe la tele; y cuándo se abre la línea directa. El mando dice debajo del panel si el ratón va por la conexión directa.
