@@ -522,8 +522,8 @@ enum BrowserVideo {
         }
         var info: String {
             switch self {
-            case .youtube: return "(function(){var v=document.querySelector('video');var o={t:document.title.replace(/^[(][0-9]+[)] /,'').replace(/ - YouTube$/,'')};if(v){o.p=v.paused;o.c=v.currentTime||0;o.d=isFinite(v.duration)?v.duration:0;o.r=v.playbackRate;o.m=v.muted}o.l=" + BrowserVideo.listing + ";return JSON.stringify(o)})()"
-            case .netflix: return "(function(){var v=document.querySelector('video');var e=document.querySelector('[data-uia=video-title]');var t=e?[...e.childNodes].map(function(x){return x.textContent.trim()}).filter(Boolean).join(' · '):document.title;var o={t:t,intro:!!document.querySelector('[data-uia=player-skip-intro],[data-uia=player-skip-recap],[data-uia=player-skip-preplay]')};if(v){o.p=v.paused;o.c=v.currentTime||0;o.d=isFinite(v.duration)?v.duration:0;o.m=v.muted}return JSON.stringify(o)})()"
+            case .youtube: return "(function(){var v=document.querySelector('video');var o={t:document.title.replace(/^[(][0-9]+[)] /,'').replace(/ - YouTube$/,'')};if(v){o.p=v.paused;o.c=v.currentTime||0;o.d=isFinite(v.duration)?v.duration:0;o.r=v.playbackRate;o.m=v.muted;var P=document.getElementById('movie_player');o.vo=P&&P.getVolume?P.getVolume():Math.round(v.volume*100)}o.l=" + BrowserVideo.listing + ";return JSON.stringify(o)})()"
+            case .netflix: return "(function(){var v=document.querySelector('video');var e=document.querySelector('[data-uia=video-title]');var t=e?[...e.childNodes].map(function(x){return x.textContent.trim()}).filter(Boolean).join(' · '):document.title;var o={t:t,intro:!!document.querySelector('[data-uia=player-skip-intro],[data-uia=player-skip-recap],[data-uia=player-skip-preplay]')};if(v){o.p=v.paused;o.c=v.currentTime||0;o.d=isFinite(v.duration)?v.duration:0;o.m=v.muted;o.vo=Math.round(v.volume*100)}return JSON.stringify(o)})()"
             }
         }
         func action(_ name: String) -> String? {
@@ -543,6 +543,9 @@ enum BrowserVideo {
                 case "anterior": return player + "if(a)a.seek(0)"
                 case "siguiente": return "var b=document.querySelector('[data-uia=control-next],[data-uia=next-episode-seamless-button]');if(b)b.click()"
                 case "silencio": return player + "if(a)a.setMuted(!a.isMuted());else if(v)v.muted=!v.muted"
+                case "volmas", "volmenos":
+                    let step = name == "volmas" ? "0.1" : "-0.1"
+                    return player + "if(a&&a.setVolume){a.setVolume(Math.max(0,Math.min(1,a.getVolume()+\(step))));if(a.isMuted())a.setMuted(false)}else if(v){v.volume=Math.max(0,Math.min(1,v.volume+\(step)));v.muted=false}"
                 case "saltar": return "var b=document.querySelector('[data-uia=player-skip-intro],[data-uia=player-skip-recap],[data-uia=player-skip-preplay]');if(b)b.click()"
                 default:
                     guard name.hasPrefix("ir:"), let f = Double(name.dropFirst(3)), f.isFinite, (0...1).contains(f) else { return nil }
@@ -556,6 +559,9 @@ enum BrowserVideo {
             case "siguiente": return "var b=document.querySelector('.ytp-next-button');if(b)b.click()"
             case "anterior": return video + "if(v&&v.currentTime>3)v.currentTime=0;else history.back()"
             case "silencio": return video + "if(v)v.muted=!v.muted"
+            case "volmas", "volmenos":
+                let step = name == "volmas" ? "10" : "-10"
+                return video + "var P=document.getElementById('movie_player');if(P&&P.setVolume){P.setVolume(Math.max(0,Math.min(100,P.getVolume()+\(step))));if(P.isMuted())P.unMute()}else if(v){v.volume=Math.max(0,Math.min(1,v.volume+\(step)/100));v.muted=false}"
             case "subtitulos": return "var b=document.querySelector('.ytp-subtitles-button');if(b)b.click()"
             case "lento": return video + "if(v)v.playbackRate=Math.max(0.25,v.playbackRate-0.25)"
             case "rapido": return video + "if(v)v.playbackRate=Math.min(2,v.playbackRate+0.25)"
@@ -568,9 +574,9 @@ enum BrowserVideo {
         var keys: [String: (CGKeyCode, Bool)] {
             self == .youtube
                 ? ["play": (40, false), "atras": (38, false), "adelante": (37, false), "siguiente": (45, true), "anterior": (35, true),
-                   "silencio": (46, false), "subtitulos": (8, false), "lento": (43, true), "rapido": (47, true), "pantalla": (3, false),
+                   "silencio": (46, false), "volmas": (126, false), "volmenos": (125, false), "subtitulos": (8, false), "lento": (43, true), "rapido": (47, true), "pantalla": (3, false),
                    "nav:arriba": (126, false), "nav:abajo": (125, false), "nav:izquierda": (123, false), "nav:derecha": (124, false), "nav:ok": (36, false)]
-                : ["play": (49, false), "atras": (123, false), "adelante": (124, false), "silencio": (46, false), "saltar": (1, false), "pantalla": (3, false),
+                : ["play": (49, false), "atras": (123, false), "adelante": (124, false), "silencio": (46, false), "volmas": (126, false), "volmenos": (125, false), "saltar": (1, false), "pantalla": (3, false),
                    "nav:arriba": (126, false), "nav:abajo": (125, false), "nav:izquierda": (123, false), "nav:derecha": (124, false), "nav:ok": (36, false)]
         }
     }
@@ -762,6 +768,7 @@ enum BrowserVideo {
             return open(site, url)
         }
         let open = running(site)
+        if open.isEmpty { NSLog("PRISON vídeo: «%@» sin navegador abierto (elegido «%@»)", name, preferred(site)) }
         guard !open.isEmpty else { return "Abre \(site.label) en Brave o en Chrome en el Mac." }
         if name == "pantalla" {
             // On a video, the site's F (the video fills the screen); anywhere
@@ -1113,8 +1120,8 @@ enum PhoneRemotePage {
     <button class="ctl" data-media="anterior"><svg viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z" fill="currentColor"/><path d="M5 5v14"/></svg>Anterior</button>
     <button class="ctl" data-media="play"><svg viewBox="0 0 24 24"><path d="M4 5l8 7-8 7z" fill="currentColor"/><path d="M16 5v14M20 5v14"/></svg>Play / Pausa</button>
     <button class="ctl" data-media="siguiente"><svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/></svg>Siguiente</button></div></section>
-    <section><h2>Volumen</h2><div class="vol">
-    <button data-vol="-" aria-label="Bajar el volumen"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="bar" role="img" aria-label="Nivel de volumen"><i id="volBar"></i></div>
+    <section><h2>Volumen del iMac</h2><div class="vol">
+    <button data-vol="-" aria-label="Bajar el volumen"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div class="bar" role="img" aria-label="Volumen del iMac"><i class="volBarra"></i></div>
     <button data-vol="+" aria-label="Subir el volumen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
     <button id="silencio" style="margin-top:12px"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l4 6M21 9l-4 6"/></svg><span>Silenciar</span></button></section>
     </div>
@@ -1129,6 +1136,9 @@ enum PhoneRemotePage {
     <div class="row" style="margin-top:10px"><button id="ytTele"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8"/></svg><span id="ytTeleTexto">En la tele</span></button>
     <button data-yt="pantalla"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Pantalla completa</button></div>
     <p class="nota" id="ytNota"></p></section>
+    <section><h2>Volumen</h2>
+    <div class="ajuste"><button data-yt="volmenos" aria-label="Bajar el volumen del vídeo"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div><span>Del vídeo</span><b id="ytVol" aria-live="polite">–</b></div><button data-yt="volmas" aria-label="Subir el volumen del vídeo"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+    <div class="ajuste"><button data-vol="-" aria-label="Bajar el volumen del iMac"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><div><span>Del iMac</span><div class="bar" style="margin:8px 4px 4px" role="img" aria-label="Volumen del iMac"><i class="volBarra"></i></div></div><button data-vol="+" aria-label="Subir el volumen del iMac"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div></section>
     <section class="solo-yt"><h2>Elegir vídeo</h2><div class="chips" id="ytSecciones"><button data-yt="inicio">Inicio</button><button data-yt="suscripciones">Suscripciones</button><button data-yt="historial">Historial</button><button data-yt="despues">Ver más tarde</button></div>
     <h2 id="listaTitulo" style="margin-top:16px">Vídeos</h2><div class="lista" id="lista"></div><p class="nota" id="listaNota"></p></section>
     <section><h2 id="buscarTitulo">Buscar en YouTube</h2><div class="row"><input type="text" id="ytBuscar" placeholder="Canción, vídeo, canal…" aria-label="Qué buscar" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button style="flex:none;width:100px" id="ytBuscarBoton" class="on">Buscar</button></div>
@@ -1216,7 +1226,7 @@ enum PhoneRemotePage {
     [...$('senales').children].forEach(b=>marca(b,b.textContent===j.senal));
     const im=j.imagen||{};
     if(Date.now()-ultimoToque>1500)arrastrando=null;for(const[k]of deslizadores){if(arrastrando===k||im[k]===undefined)continue;valores[k]=im[k];$('v-'+k).textContent=textoValor(k,im[k])}
-    $('volBar').style.width=(j.volumen>=0?j.volumen:0)+'%';marca($('silencio'),j.silencio);$('silencio').querySelector('span').textContent=j.silencio?'Quitar el silencio':'Silenciar';
+    for(const b of document.querySelectorAll('.volBarra'))b.style.width=(j.volumen>=0?j.volumen:0)+'%';marca($('silencio'),j.silencio);$('silencio').querySelector('span').textContent=j.silencio?'Quitar el silencio':'Silenciar';
     $('orbita').className='switch'+(j.orbita?' on':'');$('orbita').setAttribute('aria-checked',j.orbita?'true':'false');if(document.activeElement!==$('negroTras'))$('negroTras').value=String(j.negroTras);if(document.activeElement!==$('bandas'))$('bandas').value=String(j.bandas);
     $('limpiar').textContent=j.limpiando?'Parar la limpieza':'Limpiar marcas';$('limpiar').disabled=!j.activa;
     $('correccion').textContent=j.activa?'Detener la corrección':'Empezar la corrección';$('correccion').className=j.activa?'':'on';if(j.video&&j.video.sitio===sitio)pintaYT(j.video)}
@@ -1233,7 +1243,7 @@ enum PhoneRemotePage {
     $('ytPlay').innerHTML=y.p===false?'<svg viewBox="0 0 24 24"><path d="M7 4v16M17 4v16"/></svg>Pausa':'<svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg>Play';
     $('ytPlay').setAttribute('aria-label',y.p===false?'Pausar':'Reproducir');
     marca($('ytSilencio'),y.m);$('ytSilencio').textContent=y.m?'Quitar el silencio':'Silenciar vídeo';
-    $('ytVelocidad').textContent=y.r?'Velocidad '+String(y.r).replace('.',',')+'×':'Velocidad';
+    $('ytVol').textContent=y.m?'Silencio':(y.vo!=null?Math.round(y.vo)+' %':'–');$('ytVelocidad').textContent=y.r?'Velocidad '+String(y.r).replace('.',',')+'×':'Velocidad';
     $('ytBarra').style.visibility=y.d?'visible':'hidden';$('ytTotal').textContent=y.d?hora(y.d):'';ytReloj();
     $('ytNota').textContent=y.aviso||(!y.navegador?'Pulsa «En la tele» para abrir '+n+' en la tele.':(!hay?'Pulsa «En la tele» para abrir '+n+'.':(y.js===false?'Para ver el tiempo y la lista, en el Mac: '+y.navegador+' → menú Ver → Opciones para desarrolladores → «Permitir JavaScript de eventos de Apple». Mientras tanto el mando usa las teclas.':'')))}
     let firmaLista='';
