@@ -1092,7 +1092,7 @@ enum PhoneRemotePage {
     details h3{font-size:16px;margin:16px 0 10px;color:var(--dim);font-weight:600}
     #codigo{font-size:32px;letter-spacing:.3em;text-align:center;margin-bottom:12px}
     p{color:var(--dim);margin:0 0 12px;line-height:1.45}.nota{font-size:15px;margin:12px 2px 0}[hidden]{display:none!important}
-    .con{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;margin:-4px 2px 12px;line-height:1.35}.con:before{content:'';width:10px;height:10px;border-radius:50%;background:currentColor;flex:none}.con.bien{color:var(--ok)}.con.lenta{color:var(--warn)}.con.mal{background:rgba(255,112,112,.15);color:var(--red);padding:12px 14px;border-radius:16px;margin:0 0 12px}
+    .con{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:700;margin:0 0 12px;line-height:1.35;padding:12px 14px;border-radius:16px;background:var(--card2)}.con:before{content:'';width:16px;height:16px;box-shadow:0 0 10px currentColor;border-radius:50%;background:currentColor;flex:none}.con.bien{color:var(--ok);background:rgba(76,208,138,.13)}.con.lenta{color:var(--warn);background:rgba(255,182,87,.14)}.con.mal{background:rgba(255,112,112,.15);color:var(--red)}
     #toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 84px);background:#f5f6f8;color:#111;font-weight:700;font-size:17px;text-align:center;padding:14px 16px;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.5);opacity:0;transform:translateY(10px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:6}
     #toast.ve{opacity:1;transform:none}
     @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -1182,7 +1182,7 @@ enum PhoneRemotePage {
     <script>
     const $=id=>document.getElementById(id);let s=null,firma='',arrastrando=null,sitio='youtube';
     let ultimaOk=0,fallos=0,ms=0;
-    function conexion(){const e=$('conexion');if(!ultimaOk&&!fallos)return;if(fallos>0||Date.now()-ultimaOk>9000){e.className='con mal';e.textContent='Sin conexión con el iMac · reintentando… Mira que el iPhone esté en la wifi de casa y que el iMac y PRISON DISPLAY estén encendidos.'}else if(ms>400){e.className='con lenta';e.textContent='Conectado con el iMac · va lento ('+ms+' ms): la wifi va cargada'}else{e.className='con bien';e.textContent='Conectado con el iMac · va bien ('+ms+' ms)'}}
+    function conexion(){const e=$('conexion');if(!ultimaOk&&!fallos)return;if(fallos>0||Date.now()-ultimaOk>9000){e.className='con mal';e.textContent='Sin conexión con el iMac · reintentando… Mira que el iPhone esté en la wifi de casa y que el iMac y PRISON DISPLAY estén encendidos.'}else if(ms>400){e.className='con lenta';e.textContent='Conectado con el iMac · va lento ('+ms+' ms): la wifi va cargada'}else{e.className='con bien';e.textContent='Conectado con el iMac · va bien'+(ms?' ('+ms+' ms)':'')}}
     setInterval(conexion,2000);
     async function pedir(url,metodo,cuerpo){const t0=performance.now();let r;try{r=await fetch(url,{method:metodo,headers:{'X-Prison':'1','Content-Type':'application/json'},body:cuerpo?JSON.stringify(cuerpo):undefined,cache:'no-store'})}catch(e){fallos++;conexion();throw e}if(metodo==='GET')ms=Math.round(performance.now()-t0);fallos=0;ultimaOk=Date.now();conexion();let j={};try{j=await r.json()}catch(e){}return[r.status,j]}
     function aviso(t){$('aviso').textContent=t||''}
